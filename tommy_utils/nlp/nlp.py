@@ -155,7 +155,13 @@ def load_clm_model(model_name, cache_dir=None):
 	if cache_dir:
 		os.environ['TRANSFORMERS_CACHE'] = cache_dir
 
-	from transformers import AutoTokenizer, AutoConfig, AutoModelForCausalLM
+	from transformers import AutoTokenizer, AutoConfig, AutoModelForCausalLM, __version__ as transformers_version
+
+	if model_name == 'xlm-prophetnet' and int(transformers_version.split('.')[0]) >= 5:
+		raise RuntimeError(
+			f'xlm-prophetnet is not supported in transformers >= 5.0 (you have {transformers_version}). '
+			'Downgrade with: pip install "transformers>=4.40.0,<5.0"'
+		)
 
 	if (model_name not in CLM_MODELS_DICT) and (model_name not in MLM_MODELS_DICT):
 		print(f'Model not in dictionary - please download and add it to the dictionary')

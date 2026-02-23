@@ -57,6 +57,7 @@ dependencies:
     - scikit-image
     - pymoten
     - scenedetect # Scene Cuts
+    - infomeasure # Information theory + entropy 
     
     # General Packages
     - natsort

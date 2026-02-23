@@ -69,7 +69,11 @@ def create_spectral_features(audio, sr, n_fft=2048, hop_length=512, n_mels=128):
         mel_scale="htk",
     )
 
-    melspec = mel_spectrogram(audio).squeeze()
+    # Mix down to mono if multi-channel: (channels, samples) -> (1, samples)
+    if audio.ndim == 2 and audio.shape[0] > 1:
+        audio = audio.mean(dim=0, keepdim=True)
+
+    melspec = mel_spectrogram(audio).squeeze()  # -> (n_mels, n_frames)
 
     # Create evenly-spaced time points for spectrogram frames
     times = np.linspace(0, audio.shape[-1]/sr, melspec.shape[-1])

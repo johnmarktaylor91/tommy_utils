@@ -10,7 +10,7 @@ from .models import (
     VISION_MODELS_DICT,
     PYMOTEN_DEFAULT_PARAMS
 )
-from .paths import get_data_dir, get_phonemes_path
+from .paths import get_data_dir, get_phonemes_path, get_articulation_dict_path
 
 __all__ = [
     'ENCODING_FEATURES',
@@ -22,5 +22,6 @@ __all__ = [
     'VISION_MODELS_DICT',
     'PYMOTEN_DEFAULT_PARAMS',
     'get_data_dir',
-    'get_phonemes_path'
+    'get_phonemes_path',
+    'get_articulation_dict_path',
 ]

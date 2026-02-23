@@ -16,7 +16,10 @@ from . import utils
 # Feature extraction
 from .features import (
     create_phoneme_features,
+    create_articulation_features,
+    create_phoneme_rate_features,
     create_word_features,
+    create_word_rate_features,
     create_transformer_features,
     create_vision_features,
     create_motion_energy_features,
@@ -83,7 +86,10 @@ __all__ = [
     'VISION_MODELS_DICT',
     # Feature extraction - language
     'create_phoneme_features',
+    'create_articulation_features',
+    'create_phoneme_rate_features',
     'create_word_features',
+    'create_word_rate_features',
     'create_transformer_features',
     # Feature extraction - vision
     'create_vision_features',

@@ -11,7 +11,10 @@ if TYPE_CHECKING:
     from .language import (
         create_phoneme_features,
         create_word_features,
-        create_transformer_features
+        create_transformer_features,
+        create_articulation_features,
+        create_phoneme_rate_features,
+        create_word_rate_features,
     )
     from .vision import (
         create_vision_features,
@@ -39,11 +42,15 @@ def __getattr__(name):
     """Lazy load feature extraction functions."""
     # Language features
     if name in ('create_phoneme_features', 'create_word_features',
-                'create_transformer_features'):
+                'create_transformer_features', 'create_articulation_features',
+                'create_phoneme_rate_features', 'create_word_rate_features'):
         from .language import (
             create_phoneme_features,
             create_word_features,
-            create_transformer_features
+            create_transformer_features,
+            create_articulation_features,
+            create_phoneme_rate_features,
+            create_word_rate_features,
         )
         return locals()[name]
 
@@ -91,6 +98,9 @@ __all__ = [
     'create_phoneme_features',
     'create_word_features',
     'create_transformer_features',
+    'create_articulation_features',
+    'create_phoneme_rate_features',
+    'create_word_rate_features',
     # Vision features
     'create_vision_features',
     'extract_image_features',

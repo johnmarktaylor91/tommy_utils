@@ -128,7 +128,7 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
                             solver="random_search",
                             solver_params=None,
                             alphas=np.logspace(1, 20, 20),
-                            n_jobs=None, force_banded_ridge=False):
+                            n_jobs=None, force_banded_ridge=False, force_multiple_kernel_ridge=False):
     """Build an encoding model pipeline with ridge regression.
 
     This function selects the appropriate model type based on the data dimensions
@@ -173,6 +173,8 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
         Number of parallel jobs
     force_banded_ridge : bool
         Force banded ridge even when n_samples < n_features
+    force_multiple_kernel_ridge : bool
+        
 
     Returns
     -------
@@ -209,6 +211,7 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
 
     # Multiple feature spaces: select appropriate model
     use_banded = n_samples > n_features or force_banded_ridge
+    use_banded = use_banded and not force_multiple_kernel_ridge # Force to multiple kernel ridge
 
     print(f'Using {"banded ridge" if use_banded else "multiple kernel ridge"}')
 

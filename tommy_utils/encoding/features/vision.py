@@ -52,7 +52,7 @@ def get_layer_tensors(model_output, flatten=True):
     """
     layer_tensors = []
     for layer in model_output.layers_with_saved_activations:
-        arr = model_output[layer].tensor_contents.detach()
+        arr = model_output[layer].tensor_contents.detach().cpu()
         layer_tensors.append(torch.flatten(arr, 1, -1) if flatten else arr)
     return layer_tensors
 
@@ -479,8 +479,14 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
             Motion directions in degrees (default: [0, 45, 90, 135, 180, 225, 270, 315])
         filter_temporal_width : int or 'auto'
             Temporal filter window in frames (default: 'auto')
+        target_size : tuple or None
+            Explicit target size as (height, width) to resize all frames before extraction.
+            If provided, takes precedence over downsample_factor. Use this to ensure
+            consistent feature dimensions across videos with different resolutions.
+            Example: target_size=(720, 1024) (default: None)
         downsample_factor : int or None
-            Factor to downsample frames (e.g., 2 = downsample by 2x) (default: None)
+            Factor to downsample frames (e.g., 2 = downsample by 2x). Ignored if
+            target_size is specified. (default: None)
 
     Returns
     -------
@@ -518,6 +524,12 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
     ...     temporal_frequencies=[0, 2, 4, 8],
     ...     downsample_factor=2
     ... )
+
+    >>> # Use explicit target size for consistent dimensions across videos
+    >>> times, features = create_motion_energy_features(
+    ...     decoder,
+    ...     target_size=(720, 1024)  # height, width
+    ... )
     """
     import moten
     from moten.pyramids import MotionEnergyPyramid
@@ -527,7 +539,14 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
     params.update(kwargs)
 
     # Extract processing-specific params (not passed to pyramid)
-    downsample_factor = params.pop('downsample_factor')
+    target_size = params.pop('target_size', None)
+    downsample_factor = params.pop('downsample_factor', None)
+
+    # target_size takes precedence over downsample_factor
+    if target_size is not None and downsample_factor is not None:
+        if verbose:
+            print(f'Warning: Both target_size and downsample_factor specified. Using target_size.')
+        downsample_factor = None
 
     # Get video metadata
     video_fps = float(images.metadata.average_fps)
@@ -543,11 +562,19 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
         first_frame = np.transpose(first_frame, (1, 2, 0))
 
     vdim, hdim = first_frame.shape[:2]
-    if downsample_factor:
+    original_size = (vdim, hdim)
+
+    if target_size is not None:
+        # Use explicit target size
+        vdim, hdim = target_size
+        if verbose:
+            print(f'Resizing from {original_size} to ({vdim}, {hdim}) (explicit target_size)')
+    elif downsample_factor:
+        # Use downsample factor
         vdim = vdim // downsample_factor
         hdim = hdim // downsample_factor
         if verbose:
-            print(f'Downsampling from {first_frame.shape[:2]} to ({vdim}, {hdim}) '
+            print(f'Downsampling from {original_size} to ({vdim}, {hdim}) '
                   f'(factor: {downsample_factor})')
 
     # Create motion energy pyramid
@@ -574,8 +601,9 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
             frames = np.transpose(frames, (0, 2, 3, 1))
 
         # imagearray2luminance expects uint8 array with shape (nimages, vdim, hdim, color)
-        target_size = (vdim, hdim) if downsample_factor else None
-        luminance = moten.io.imagearray2luminance(frames, size=target_size)
+        # Resize if target_size or downsample_factor was specified
+        resize_target = (vdim, hdim) if (target_size is not None or downsample_factor) else None
+        luminance = moten.io.imagearray2luminance(frames, size=resize_target)
 
         if verbose:
             print(f'Luminance shape: {luminance.shape}')
@@ -621,9 +649,9 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
             if frames.ndim == 4 and frames.shape[1] in [1, 3]:
                 frames = np.transpose(frames, (0, 2, 3, 1))
 
-            # Convert to luminance
-            target_size = (vdim, hdim) if downsample_factor else None
-            luminance = moten.io.imagearray2luminance(frames, size=target_size)
+            # Convert to luminance with resizing if specified
+            resize_target = (vdim, hdim) if (target_size is not None or downsample_factor) else None
+            luminance = moten.io.imagearray2luminance(frames, size=resize_target)
 
             # Extract features for padded batch
             batch_features = pyramid.project_stimulus(luminance)

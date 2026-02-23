@@ -187,6 +187,14 @@ def create_multimodal_features(
             print(f"Setting audio from {source_sr} Hz to {target_sr} Hz")
             audio._desired_sample_rate = target_sr
 
+        # Get audio duration and check for video/audio mismatch
+        audio_duration = audio.metadata.duration_seconds_from_header
+        video_duration = metadata.duration_seconds_from_header
+
+        if video_duration > audio_duration + 1.0:  # More than 1 second difference
+            print(f"Warning: Video ({video_duration:.2f}s) longer than audio ({audio_duration:.2f}s). "
+                  f"Will pad with silence for {video_duration - audio_duration:.2f}s")
+
         # Calculate the number of samples/frames needed for a full window
         window_audio_samples = int(window_size * target_sr)
         window_video_frames = int(window_size * video_fps)
@@ -207,18 +215,47 @@ def create_multimodal_features(
             # Extract video frames in the temporal window
             video_samples = video.get_frames_played_in_range(window_start_time, window_end_time)
 
-            # Extract audio for the same temporal window
-            audio_samples = audio.get_samples_played_in_range(window_start_time, window_end_time)
+            # Extract audio for the same temporal window (with graceful handling of missing audio)
+            if window_end_time <= audio_duration:
+                # Normal case: audio exists for this entire window
+                audio_samples = audio.get_samples_played_in_range(window_start_time, window_end_time)
+                audio_data = audio_samples.data.squeeze(0)
 
-            # Verify resampling on first iteration
-            if idx == 0:
-                actual_sr = audio_samples.sample_rate
-                if actual_sr != target_sr:
-                    raise RuntimeError(
-                        f"Audio resampling failed: expected {target_sr} Hz but got {actual_sr} Hz"
-                    )
+                # Verify resampling on first iteration
+                if idx == 0:
+                    actual_sr = audio_samples.sample_rate
+                    if actual_sr != target_sr:
+                        raise RuntimeError(
+                            f"Audio resampling failed: expected {target_sr} Hz but got {actual_sr} Hz"
+                        )
+            elif window_start_time >= audio_duration:
+                # Completely beyond audio duration: use silence
+                audio_data = torch.zeros(window_audio_samples)
+            else:
+                # Partial overlap: get what we can and pad the rest with silence
+                try:
+                    # Extract available audio up to where it ends
+                    audio_samples = audio.get_samples_played_in_range(window_start_time, audio_duration)
+                    audio_data = audio_samples.data.squeeze(0)
 
-            audio_data = audio_samples.data.squeeze(0)
+                    # Verify resampling on first iteration
+                    if idx == 0:
+                        actual_sr = audio_samples.sample_rate
+                        if actual_sr != target_sr:
+                            raise RuntimeError(
+                                f"Audio resampling failed: expected {target_sr} Hz but got {actual_sr} Hz"
+                            )
+
+                    # Pad to expected length with silence at the end
+                    if audio_data.shape[-1] < window_audio_samples:
+                        pad_size = window_audio_samples - audio_data.shape[-1]
+                        audio_data = torch.nn.functional.pad(audio_data, (0, pad_size), mode='constant', value=0)
+                except RuntimeError as e:
+                    # Fallback to silence if even partial extraction fails
+                    if "No audio frames were decoded" in str(e):
+                        audio_data = torch.zeros(window_audio_samples)
+                    else:
+                        raise
             video_data = video_samples.data
 
             # Convert stereo to mono if needed (average channels)

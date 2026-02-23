@@ -13,10 +13,10 @@ from nilearn.image import resample_to_img
 
 # Import visualization for surface transformations
 from ..visualization import vol_to_surf, numpy_to_surface
+from ..config.paths import get_atlas_dir
 
-# Get the data directory path relative to this module
-_MODULE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(_MODULE_DIR, 'data', 'atlases')
+# Get the data directory from centralized config
+DATA_DIR = str(get_atlas_dir())
 
 # Constants
 ATLAS_REGIONS = {

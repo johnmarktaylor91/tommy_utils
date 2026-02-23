@@ -46,3 +46,14 @@ def get_nlp_data_dir():
         Path to the NLP data directory
     """
     return get_data_dir() / 'nlp'
+
+
+def get_articulation_dict_path():
+    """Get the path to the articulatory feature dictionary.
+
+    Returns
+    -------
+    Path
+        Path to articulation_dict.json
+    """
+    return get_data_dir() / 'nlp' / 'articulation_dict.json'

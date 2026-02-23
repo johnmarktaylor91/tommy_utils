@@ -18,7 +18,10 @@ ENCODING_FEATURES = {
     ],
     'language': [
         'phoneme',
+        'articulation',
+        'phoneme_rate',
         'word2vec',
+        'word_rate',
         'gpt2',
         'gpt2-xl',
     ],
