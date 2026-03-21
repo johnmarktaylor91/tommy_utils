@@ -172,7 +172,8 @@ def kde_boxplot(df, x, y, direction='horizontal', palette=None, alpha=0.5, cut=2
 
 
 def scatter_barplot(df, x, y, group=None, palette='RdBu_r', ax=None, order=None,
-                    ci=95, use_legend=False, reverse_hatches=False, plot_points=True):
+                    ci=95, use_legend=False, reverse_hatches=False, plot_points=True,
+                    connect_points=True, color_by_group=False):
     """
     Create a bar plot with individual data points.
 
@@ -186,8 +187,10 @@ def scatter_barplot(df, x, y, group=None, palette='RdBu_r', ax=None, order=None,
         Column name for y-axis values
     group : str, optional
         Column name for grouping
-    palette : str, default='RdBu_r'
-        Color palette for the plot
+    palette : str or list or dict, default='RdBu_r'
+        Color palette for the plot.
+        When color_by_group=False (default): list of colors, one per x-axis category.
+        When color_by_group=True: dict mapping group value → color (one per hue group).
     ax : matplotlib.axes.Axes, optional
         Axes to plot on
     order : list, optional
@@ -197,9 +200,15 @@ def scatter_barplot(df, x, y, group=None, palette='RdBu_r', ax=None, order=None,
     use_legend : bool, default=False
         Whether to show the legend
     reverse_hatches : bool, default=False
-        Whether to reverse the hatch pattern styling
+        Whether to reverse the hatch pattern styling (used with color_by_group=False)
     plot_points : bool, default=True
         Whether to plot individual data points
+    connect_points : bool, default=True
+        Whether to connect individual points between groups
+    color_by_group : bool, default=False
+        When True, color bars by group (hue) rather than by x-axis category.
+        palette should be a dict mapping group → color.
+        Bars for different groups will have distinct colors; no hatching applied.
 
     Returns
     -------
@@ -246,38 +255,53 @@ def scatter_barplot(df, x, y, group=None, palette='RdBu_r', ax=None, order=None,
             line.set_zorder(20)
 
     # Set colors and hatches
+    # Uses ax.containers (seaborn 0.12+) which gives one BarContainer per hue group,
+    # avoiding the interleaved-patch ordering issue in ax.patches.
     if group is not None:
-        box_colors = [c for i in range(n_groups) for c in palette]
+        if color_by_group:
+            # Color each bar group with its group-specific color (from palette dict).
+            # seaborn has already applied palette colors by hue when palette is a dict,
+            # but we explicitly set them here for robustness.
+            if isinstance(palette, dict):
+                group_color_list = [palette.get(g, 'grey') for g in hue_order]
+            else:
+                group_color_list = list(palette) if hasattr(palette, '__iter__') else [palette] * n_groups
+            box_colors = []
+            for group_idx, container in enumerate(ax.containers[:n_groups]):
+                grp_color = group_color_list[group_idx % len(group_color_list)]
+                for patch in container:
+                    patch.set_facecolor(grp_color)
+                    patch.set_edgecolor('black')
+                box_colors.extend([grp_color] * len(container))
+            # No hatches when color_by_group=True (colors already differentiate groups)
+        else:
+            # Original behavior: color bars by x-axis category (region), hatch second group
+            box_colors = [c for i in range(n_groups) for c in palette]
+            for group_idx, container in enumerate(ax.containers[:n_groups]):
+                for item_idx, patch in enumerate(container):
+                    patch.set_facecolor(palette[item_idx % len(palette)])
+                    patch.set_edgecolor('black')
 
-        for i, patch in enumerate(ax.patches):
-            color_idx = i % len(box_colors)
-            patch.set_facecolor(box_colors[color_idx])
-            patch.set_edgecolor('black')
+            # Add hatches to the second hue group's bars
+            if len(ax.containers) >= 2:
+                for patch in ax.containers[1]:
+                    if reverse_hatches:
+                        x_pos, y_pos = patch.get_x(), patch.get_y()
+                        width, height = patch.get_width(), patch.get_height()
 
-        # Add hatches to the second bar in each pair
-        hatches = ['', '///']
-        for i, patch in enumerate(ax.patches):
-            if i >= n_items:
-                color_idx = (i - n_items) % len(box_colors)
+                        hatch_patch = plt.Rectangle(
+                            (x_pos, y_pos), width, height,
+                            facecolor='none', hatch='///',
+                            edgecolor=patch.get_facecolor(),
+                            linewidth=0, zorder=1
+                        )
+                        ax.add_patch(hatch_patch)
 
-                if reverse_hatches:
-                    x_pos, y_pos = patch.get_x(), patch.get_y()
-                    width, height = patch.get_width(), patch.get_height()
+                        patch.set_facecolor('none')
+                        patch.set_alpha(1)
+                    else:
+                        patch.set_hatch('///')
 
-                    hatch_patch = plt.Rectangle(
-                        (x_pos, y_pos), width, height,
-                        facecolor='none', hatch=hatches[1],
-                        edgecolor=box_colors[color_idx],
-                        linewidth=0, zorder=1
-                    )
-                    ax.add_patch(hatch_patch)
-
-                    patch.set_facecolor('none')
-                    patch.set_alpha(1)
-                else:
-                    patch.set_hatch(hatches[1])
-
-    if group is not None:
         set_collection_colors(ax, box_colors)
 
         legend = ax.get_legend()
@@ -285,7 +309,8 @@ def scatter_barplot(df, x, y, group=None, palette='RdBu_r', ax=None, order=None,
             legend.remove()
 
         # Connect points between groups
-        connect_grouped_points(ax, alpha=0.1, linewidth=0.8, zorder=4)
+        if connect_points:
+            connect_grouped_points(ax, alpha=0.1, linewidth=0.8, zorder=4)
 
         setup_group_legend(ax, n_labels=2)
 

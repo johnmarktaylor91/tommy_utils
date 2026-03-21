@@ -17,7 +17,8 @@ from .solvers.custom_solvers import (
     GroupLevelBandedRidge,
     GroupLevelMultipleKernelRidgeCV,
     solve_group_level_group_ridge_random_search,
-    solve_group_level_multiple_kernel_ridge_random_search
+    solve_group_level_multiple_kernel_ridge_random_search,
+    solve_robust_multiple_kernel_ridge_random_search
 )
 from himalaya.backend import get_backend
 
@@ -27,6 +28,9 @@ BandedRidgeCV.ALL_SOLVERS['group_level_random_search'] = (
 )
 MultipleKernelRidgeCV.ALL_SOLVERS['group_level_random_search'] = (
     solve_group_level_multiple_kernel_ridge_random_search
+)
+MultipleKernelRidgeCV.ALL_SOLVERS['robust_random_search'] = (
+    solve_robust_multiple_kernel_ridge_random_search
 )
 
 
@@ -162,7 +166,7 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
     force_cpu : bool
         Force CPU computation
     solver : str
-        Solver name ('random_search', 'group_level_random_search', 'hyper_gradient')
+        Solver name ('random_search', 'robust_random_search', 'group_level_random_search', 'hyper_gradient')
     solver_params : dict, optional
         Additional solver parameters to override defaults. For hyper_gradient solver,
         useful keys include: 'hyper_gradient_method' ('direct', 'conjugate_gradient'),
@@ -187,8 +191,8 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
     else:
         assert len(X) == len(Y)
 
-    n_samples = np.concatenate(X).shape[0]
-    n_features = np.concatenate(X).shape[1]
+    n_samples = sum(x.shape[0] for x in X)   # avoid materializing full concatenated array
+    n_features = X[0].shape[1]
 
     # Single feature space: use standard kernel ridge
     if not feature_space_infos:
@@ -233,10 +237,10 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
                 Y_in_cpu, force_cpu,
                 groups="input"
             )
-        elif solver == 'random_search':
+        elif solver in ('random_search', 'robust_random_search'):
             model = _create_ridge_model(
                 BandedRidgeCV,
-                solver, base_solver_params, inner_cv,
+                'random_search', base_solver_params, inner_cv,
                 Y_in_cpu, force_cpu,
                 groups="input"
             )
@@ -264,14 +268,17 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
                 kernels="precomputed"
             )
 
-        elif solver == 'random_search':
-            solver_params = {**base_solver_params, 'Ks_in_cpu': force_cpu}
+        elif solver in ('random_search', 'robust_random_search'):
+            _user = dict(solver_params or {})  # copy so we can pop without mutating caller's dict
+            random_state = _user.pop('random_state', None)  # model-level param, not solver param
+            solver_params = {**base_solver_params, 'Ks_in_cpu': force_cpu, **_user}
 
             model = _create_ridge_model(
                 MultipleKernelRidgeCV,
                 solver, solver_params, inner_cv,
                 Y_in_cpu=Y_in_cpu,
-                kernels="precomputed"
+                kernels="precomputed",
+                random_state=random_state  # passed via **kwargs directly to MultipleKernelRidgeCV
             )
 
         elif solver == 'hyper_gradient':

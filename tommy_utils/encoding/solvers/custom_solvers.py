@@ -24,7 +24,9 @@ from himalaya.validation import (
 from himalaya.kernel_ridge import generate_dirichlet_samples
 from himalaya.kernel_ridge._random_search import (
 	_select_best_alphas,
-	_decompose_kernel_ridge
+	_decompose_kernel_ridge,
+	_helper_intercept,
+	KernelCenterer,
 )
 
 from himalaya.ridge._random_search import _decompose_ridge
@@ -1141,4 +1143,407 @@ def solve_group_level_multiple_kernel_ridge_random_search(
 		results.append(intercept)
 	return results
 
+
+def solve_robust_multiple_kernel_ridge_random_search(
+		Ks, Y, n_iter=100, concentration=[0.1, 1.0], alphas=1.0,
+		score_func=l2_neg_loss, cv=5, fit_intercept=False, return_weights=None,
+		Xs=None, local_alpha=True, jitter_alphas=False, random_state=None,
+		n_targets_batch=None, n_targets_batch_refit=None, n_alphas_batch=None,
+		progress_bar=True, Ks_in_cpu=False, conservative=False, Y_in_cpu=False,
+		diagonalize_method="eigh", return_alphas=False):
+	"""Solve multiple kernel ridge regression using random search.
+
+	Parameters
+	----------
+	Ks : array of shape (n_kernels, n_samples, n_samples)
+		Input kernels.
+	Y : array of shape (n_samples, n_targets)
+		Target data.
+	n_iter : int, or array of shape (n_iter, n_kernels)
+		Number of kernel weights combination to search.
+		If an array is given, the solver uses it as the list of kernel weights
+		to try, instead of sampling from a Dirichlet distribution. Examples:
+		  - `n_iter=np.eye(n_kernels)` implement a winner-take-all strategy
+		    over kernels.
+		  - `n_iter=np.ones((1, n_kernels))/n_kernels` solves a (standard)
+		    kernel ridge regression.
+	concentration : float, or list of float
+		Concentration parameters of the Dirichlet distribution.
+		If a list, iteratively cycle through the list.
+		Not used if n_iter is an array.
+	alphas : float or array of shape (n_alphas, )
+		Range of ridge regularization parameter.
+	score_func : callable
+		Function used to compute the score of predictions versus Y.
+	cv : int or scikit-learn splitter
+		Cross-validation splitter. If an int, KFold is used.
+	fit_intercept : boolean
+		Whether to fit an intercept. If False, Ks should be centered
+		(see KernelCenterer), and Y must be zero-mean over samples.
+		Only available if return_weights == 'dual'.
+	return_weights : None, 'primal', or 'dual'
+		Whether to refit on the entire dataset and return the weights.
+	Xs : array of shape (n_kernels, n_samples, n_features) or None
+		Necessary if return_weights == 'primal'.
+	local_alpha : bool
+		If True, alphas are selected per target, else shared over all targets.
+	jitter_alphas : bool
+		If True, alphas range is slightly jittered for each gamma.
+	random_state : int, or None
+		Random generator seed. Use an int for deterministic search.
+	n_targets_batch : int or None
+		Size of the batch for over targets during cross-validation.
+		Used for memory reasons. If None, uses all n_targets at once.
+	n_targets_batch_refit : int or None
+		Size of the batch for over targets during refit.
+		Used for memory reasons. If None, uses all n_targets at once.
+	n_alphas_batch : int or None
+		Size of the batch for over alphas. Used for memory reasons.
+		If None, uses all n_alphas at once.
+	progress_bar : bool
+		If True, display a progress bar over gammas.
+	Ks_in_cpu : bool
+		If True, keep Ks in CPU memory to limit GPU memory (slower).
+		This feature is not available through the scikit-learn API.
+	conservative : bool
+		If True, when selecting the hyperparameter alpha, take the largest one
+		that is less than one standard deviation away from the best.
+		If False, take the best.
+	Y_in_cpu : bool
+		If True, keep the target values ``Y`` in CPU memory (slower).
+	diagonalize_method : str in {"eigh", "svd"}
+		Method used to diagonalize the kernel.
+	return_alphas : bool
+		If True, return the best alpha value for each target.
+
+	Returns
+	-------
+	deltas : array of shape (n_kernels, n_targets)
+		Best log kernel weights for each target.
+	refit_weights : array or None
+		Refit regression weights on the entire dataset, using selected best
+		hyperparameters. Refit weights are always stored on CPU memory.
+		If return_weights == 'primal', shape is (n_features, n_targets),
+		if return_weights == 'dual', shape is (n_samples, n_targets),
+		else, None.
+	cv_scores : array of shape (n_iter, n_targets)
+		Cross-validation scores per iteration, averaged over splits, for the
+		best alpha. Cross-validation scores will always be on CPU memory.
+	best_alphas : array of shape (n_targets, )
+		Best alpha value per target. Only returned if return_alphas is True.
+	intercept : array of shape (n_targets,)
+		Intercept. Only returned when fit_intercept is True.
+	"""
+	backend = get_backend()
+	if isinstance(n_iter, int):
+		gammas = generate_dirichlet_samples(n_samples=n_iter,
+		                                    n_kernels=len(Ks),
+		                                    concentration=concentration,
+		                                    random_state=random_state)
+		gammas[0] = 1 / len(Ks)
+	elif n_iter.ndim == 2:
+		gammas = n_iter
+		assert gammas.shape[1] == Ks.shape[0]
+	else:
+		raise ValueError("Unknown parameter n_iter=%r." % (n_iter, ))
+
+	dtype = Ks.dtype
+	gammas = backend.asarray(gammas, dtype=dtype)
+	device = getattr(gammas, "device", None)
+	Y = backend.asarray(Y, dtype=dtype, device="cpu" if Y_in_cpu else device)
+
+	if isinstance(alphas, numbers.Number) or alphas.ndim == 0:
+		alphas = backend.ones_like(Y, shape=(1, )) * alphas
+
+	gammas, alphas, Xs = backend.check_arrays(gammas, alphas, Xs)
+	Ks = backend.asarray(Ks, dtype=dtype,
+	                     device="cpu" if Ks_in_cpu else device)
+
+	if fit_intercept:
+		if return_weights == 'dual':
+			Ks, Y, Ks_rows, Y_offset = _helper_intercept(Ks, Y)
+		elif return_weights == 'primal':
+			raise NotImplementedError(
+			    'Computing the intercept with return_weights="primal" is not'
+			    'implemented. Use fit_intercept=False or'
+			    'return_weights="dual".')
+		else:
+			raise ValueError(f'Cannot compute the intercept if return_weights'
+			                 f'is equal to {return_weights}.')
+
+	n_samples, n_targets = Y.shape
+	if n_targets_batch is None:
+		n_targets_batch = n_targets
+	if n_targets_batch_refit is None:
+		n_targets_batch_refit = n_targets_batch
+	if n_alphas_batch is None:
+		n_alphas_batch = len(alphas)
+
+	cv = check_cv(cv, Y)
+	n_splits = cv.get_n_splits()
+	n_kernels = len(Ks)
+	for train, val in cv.split(Y):
+		if len(val) == 0 or len(train) == 0:
+			raise ValueError("Empty train or validation set. "
+			                 "Check that `cv` is correctly defined.")
+
+	if jitter_alphas:
+		random_generator = check_random_state(random_state)
+		given_alphas = backend.copy(alphas)
+
+	best_gammas = backend.full_like(gammas, fill_value=1.0 / n_kernels,
+	                                shape=(n_kernels, n_targets))
+	best_alphas = backend.ones_like(gammas, shape=n_targets)
+	cv_scores = backend.zeros_like(gammas, shape=(len(gammas), n_targets),
+	                               device="cpu")
+	current_best_scores = backend.full_like(gammas, fill_value=-backend.inf,
+	                                        shape=n_targets)
+
+	# initialize refit ridge weights
+	if return_weights == 'primal':
+		if Xs is None:
+			raise ValueError("Xs is needed to compute the primal weights.")
+		n_features = sum(X.shape[1] for X in Xs)
+		refit_weights = backend.zeros_like(gammas,
+		                                   shape=(n_features, n_targets),
+		                                   device="cpu")
+
+	elif return_weights == 'dual':
+		refit_weights = backend.zeros_like(gammas,
+		                                   shape=(n_samples, n_targets),
+		                                   device="cpu")
+	elif return_weights is None:
+		refit_weights = None
+	else:
+		raise ValueError("Unknown parameter return_weights=%r." %
+		                 (return_weights, ))
+
+	# Possibility to entirely skip the fit and return arbitrary weights.
+	# This is to help designing integration smoke tests.
+	if os.environ.get('HIMALAYA_SKIP_FIT', default=False):
+		warnings.warn("Skip fit because HIMALAYA_SKIP_FIT=True.")
+		# skip the loop by emptying the gammas candidates
+		gammas = gammas[:0]
+		# fill with fake weights, to avoid getting only zeros.
+		refit_weights += (backend.arange(n_targets)[None] + 1) / n_targets
+
+	###########################################################################
+	# Main loop over hyperparameter candidates (gammas)
+	skip_count = 0
+	for ii, gamma in enumerate(
+	        bar(gammas, '%d random sampling with cv' % len(gammas),
+	            use_it=progress_bar)):
+
+		if Ks_in_cpu:
+			K = (backend.to_cpu(gamma[:, None, None]) * Ks).sum(0)
+			K = backend.to_gpu(K, device=device)
+		else:
+			K = (gamma[:, None, None] * Ks).sum(0)
+
+		if jitter_alphas:
+			noise = backend.asarray_like(random_generator.rand(), alphas)
+			alphas = given_alphas * (10 ** (noise - 0.5))
+
+		scores = backend.zeros_like(gammas,
+		                            shape=(n_splits, len(alphas), n_targets))
+		decompose_failed = False
+		for jj, (train, test) in enumerate(cv.split(K)):
+			train = backend.to_gpu(train, device=device)
+			test = backend.to_gpu(test, device=device)
+			Ktrain, Ktest = K[train[:, None], train], K[test[:, None], train]
+			if fit_intercept:
+				centerer = KernelCenterer()
+				Ktrain = centerer.fit_transform(Ktrain)
+				Ktest = centerer.transform(Ktest)
+
+			gen = _decompose_kernel_ridge(
+			    Ktrain=Ktrain, alphas=alphas, Ktest=Ktest,
+			    negative_eigenvalues="nan", n_alphas_batch=n_alphas_batch,
+			    method=diagonalize_method)
+			while True:
+				try:
+					matrix, alpha_batch = next(gen)
+				except StopIteration:
+					break
+				except RuntimeError as e:
+					if ('eigenvalues decomposition failed' in str(e).lower() or
+					    'ill-conditioned' in str(e).lower() or
+					    'repeated eigenvalues' in str(e).lower()):
+						decompose_failed = True
+						break          # exits generator loop only
+					raise              # re-raise unrelated errors
+
+				# n_alphas_batch, n_samples_test, n_samples_train = \
+				# matrix.shape
+
+				for start in range(0, n_targets, n_targets_batch):
+					batch = slice(start, start + n_targets_batch)
+					Ybatch = backend.to_gpu(Y[:, batch], device=device)
+					Ytrain, Ytest = Ybatch[train], Ybatch[test]
+					del Ybatch
+					if fit_intercept:
+						Ytrain_mean = Ytrain.mean(0)
+						Ytrain = Ytrain - Ytrain_mean
+						Ytest = Ytest - Ytrain_mean
+
+					predictions = backend.matmul(matrix, Ytrain)
+					# n_alphas_batch, n_samples_test, n_targets_batch = \
+					# predictions.shape
+
+					with warnings.catch_warnings():
+						warnings.filterwarnings("ignore", category=UserWarning)
+						scores[jj, alpha_batch, batch] = score_func(
+						    Ytest, predictions)
+						# n_alphas_batch, n_targets_batch = score.shape
+
+				# make small alphas impossible to select
+				too_small_alphas = backend.isnan(matrix[:, 0, 0])
+				scores[jj, alpha_batch, :][too_small_alphas] = -1e5
+
+				del matrix, predictions
+
+			if decompose_failed:
+				break                  # exits cv split loop
+			del train, test
+
+		if decompose_failed:
+			skip_count += 1
+			del K                      # K exists, mask does not yet
+			continue                   # skip to next gamma
+
+		# select best alphas
+		alphas_argmax, cv_scores_ii = _select_best_alphas(
+		    scores, alphas, local_alpha, conservative)
+		cv_scores[ii, :] = backend.to_cpu(cv_scores_ii)
+
+		# update best_gammas and best_alphas
+		epsilon = np.finfo(_dtype_to_str(dtype)).eps
+		if local_alpha:
+			mask = cv_scores_ii > current_best_scores + epsilon
+		else:
+			# update based on score across all targets
+			update = cv_scores_ii.mean() > current_best_scores.mean() + epsilon
+			mask = backend.full_like(cv_scores_ii, fill_value=update,
+			                         dtype=bool)
+		current_best_scores[mask] = cv_scores_ii[mask]
+		best_gammas[:, mask] = gamma[:, None]
+		best_alphas[mask] = alphas[alphas_argmax[mask]]
+
+		# compute primal or dual weights on the entire dataset (nocv)
+		if return_weights is not None:
+			update_indices = backend.flatnonzero(mask)
+			if Y_in_cpu:
+				update_indices = backend.to_cpu(update_indices)
+			if len(update_indices) > 0:
+
+				# refit weights only for alphas used by at least one target
+				used_alphas = backend.unique(best_alphas[mask])
+				dual_weights = backend.zeros_like(
+				    K, shape=(n_samples, len(update_indices)), device="cpu")
+				refit_failed = False
+				gen = _decompose_kernel_ridge(
+				    K, used_alphas, Ktest=None,
+				    negative_eigenvalues="zeros",
+				    n_alphas_batch=min(len(used_alphas), n_alphas_batch),
+				    method=diagonalize_method)
+				while True:
+					try:
+						matrix, alpha_batch = next(gen)
+					except StopIteration:
+						break
+					except RuntimeError as e:
+						if ('eigenvalues decomposition failed' in str(e).lower() or
+						    'ill-conditioned' in str(e).lower() or
+						    'repeated eigenvalues' in str(e).lower()):
+							refit_failed = True
+							break
+						raise
+
+					for start in range(0, len(update_indices),
+					                   n_targets_batch_refit):
+						batch = slice(start, start + n_targets_batch_refit)
+
+						weights = backend.matmul(
+						    matrix,
+						    backend.to_gpu(Y[:, update_indices[batch]],
+						                   device=device))
+						# used_n_alphas_batch, n_samples, n_targets_batch = \
+						# weights.shape
+
+						# select alphas corresponding to best cv_score
+						alphas_indices = backend.searchsorted(
+						    used_alphas, best_alphas[mask][batch])
+						# mask targets whose selected alphas are outside the
+						# alpha batch
+						mask2 = backend.isin(
+						    alphas_indices,
+						    backend.arange(len(used_alphas))[alpha_batch])
+						# get indices in alpha_batch
+						alphas_indices = backend.searchsorted(
+						    backend.arange(len(used_alphas))[alpha_batch],
+						    alphas_indices[mask2])
+						# update corresponding weights
+						mask_target = backend.arange(weights.shape[2])
+						mask_target = backend.to_gpu(mask_target)[mask2]
+						tmp = weights[alphas_indices, :, mask_target]
+						dual_weights[:, batch][:, backend.to_cpu(mask2)] = \
+						    backend.to_cpu(tmp).T
+						del weights, alphas_indices, mask2, mask_target
+					del matrix
+
+				if refit_failed:
+					# dual_weights, update_indices, K, mask all exist at this point
+					del dual_weights, update_indices, K, mask
+					continue                   # skip to next gamma
+
+				if return_weights == 'primal':
+					# multiply by g and not np.sqrt(g), as we then want to use
+					# the primal weights on the unscaled features Xs, and not
+					# on the scaled features (np.sqrt(g) * Xs)
+					X = backend.concatenate([t * g for t, g in zip(Xs, gamma)],
+					                        1)
+					primal_weights = backend.to_cpu(X.T) @ dual_weights
+					refit_weights[:, backend.to_cpu(mask)] = primal_weights
+					del X, primal_weights
+
+				elif return_weights == 'dual':
+					refit_weights[:, backend.to_cpu(mask)] = dual_weights
+
+				del dual_weights
+			del update_indices
+		del K, mask
+	# End of main loop
+	###########################################################################
+
+	if skip_count > 0:
+		warnings.warn(
+		    f"{skip_count}/{len(gammas)} iterations skipped due to "
+		    f"ill-conditioned kernel matrix.",
+		    UserWarning)
+	if skip_count > len(gammas) * 0.2:
+		warnings.warn(
+		    f"More than 20% of iterations skipped "
+		    f"({skip_count}/{len(gammas)}). Consider increasing noise "
+		    f"scale on missing feature spaces or using "
+		    f"diagonalize_method='svd'.",
+		    UserWarning)
+
+	deltas = backend.log(best_gammas / best_alphas[None, :])
+	if return_weights == 'dual':
+		refit_weights *= backend.to_cpu(best_alphas)
+
+	if fit_intercept:
+		if return_weights == 'dual':
+			intercept = backend.to_cpu(Y_offset)
+			intercept -= ((backend.to_cpu(Ks_rows) @ refit_weights) *
+			              backend.to_cpu(backend.exp(deltas))).sum(0)
+		else:
+			return NotImplementedError()
+
+	results = [deltas, refit_weights, cv_scores]
+	if return_alphas:
+		results.append(best_alphas)
+	if fit_intercept:
+		results.append(intercept)
+	return results
 

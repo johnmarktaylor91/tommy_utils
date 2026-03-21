@@ -50,7 +50,7 @@ dependencies:
   - praatio # For TextGrids
 
   # Misc
-  - moviepy
+  - moviepy>=2.0.0
   - statsmodels
 
   - pip:
@@ -86,6 +86,7 @@ dependencies:
     - neuromaps
     - pliers
     - clarifai
+    - tensorflow==2.15.* # required for pliers, version pin required for Keras 2.XX compatibility
 
     # Misc Packagesconda
     - mergedeep
