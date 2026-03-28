@@ -1,7 +1,8 @@
 """Cross-validation utilities for encoding models."""
 
-import numpy as np
 import itertools
+
+import numpy as np
 from sklearn.utils.validation import check_random_state
 
 
@@ -43,7 +44,7 @@ def generate_leave_one_run_out(n_samples, run_onsets, random_state=None, n_runs_
     all_val_runs = np.array(list(itertools.combinations(range(n_runs), n_runs_out)))
     all_val_runs = random_state.permutation(all_val_runs)
 
-    print(f'Total number of validation runs: {len(all_val_runs)}')
+    print(f"Total number of validation runs: {len(all_val_runs)}")
 
     all_samples = np.arange(n_samples)
     runs = np.split(all_samples, run_onsets[1:])

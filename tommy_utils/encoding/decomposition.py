@@ -102,8 +102,9 @@ def reconstruct_rank_k(U, S, Vt, d, col_pos, k):
     return Y_norm_k * d[col_pos]
 
 
-def compute_richness_metrics(metric_curves, baseline, ranks,
-                             pct_explained=0.9, threshold=0.01):
+def compute_richness_metrics(
+    metric_curves, baseline, ranks, pct_explained=0.9, threshold=0.01
+):
     """Summarize a metric-vs-rank curve into floor and k_pct.
 
     Works with any baseline/residual metric pair (ISC, R², correlation, etc.).
@@ -137,9 +138,9 @@ def compute_richness_metrics(metric_curves, baseline, ranks,
         Smallest rank where the explained fraction >= pct_explained.
         NaN for elements where total_potential < threshold.
     """
-    floor = metric_curves[-1].copy()               # shape (N,)
-    delta = baseline - metric_curves               # (n_ranks, N): positive = explained
-    total_potential = baseline - floor             # (N,)
+    floor = metric_curves[-1].copy()  # shape (N,)
+    delta = baseline - metric_curves  # (n_ranks, N): positive = explained
+    total_potential = baseline - floor  # (N,)
 
     k_pct = np.full(baseline.shape, np.nan)
     for v in range(len(baseline)):

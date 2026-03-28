@@ -5,22 +5,24 @@ This module provides functions for creating statistical visualizations including
 scatter-boxplots, scatter-barplots, KDE-boxplots, and correlation matrices.
 """
 
+import numpy as np
+import seaborn as sns
 from matplotlib import pyplot as plt
 from matplotlib.patches import PathPatch
-import seaborn as sns
-import numpy as np
 
 from ._helpers import (
+    chunkwise,
+    connect_grouped_points,
     get_default_palette,
     remove_top_right_spines,
-    setup_group_legend,
     set_collection_colors,
-    chunkwise,
-    connect_grouped_points
+    setup_group_legend,
 )
 
 
-def scatter_boxplot(df, x, y, group=None, palette='RdBu_r', order=None, ax=None, use_legend=False):
+def scatter_boxplot(
+    df, x, y, group=None, palette="RdBu_r", order=None, ax=None, use_legend=False
+):
     """
     Create a box plot with individual data points and connecting lines between groups.
 
@@ -59,10 +61,21 @@ def scatter_boxplot(df, x, y, group=None, palette='RdBu_r', order=None, ax=None,
         fig, ax = plt.subplots()
 
     sns.boxplot(
-        x=x, y=y, hue=group, data=df, saturation=1, showfliers=False,
-        order=order, hue_order=hue_order, width=0.8, linewidth=2,
-        palette=palette, ax=ax, medianprops={'color': 'black'},
-        whiskerprops={'color': 'black'}, capprops={'visible': False}
+        x=x,
+        y=y,
+        hue=group,
+        data=df,
+        saturation=1,
+        showfliers=False,
+        order=order,
+        hue_order=hue_order,
+        width=0.8,
+        linewidth=2,
+        palette=palette,
+        ax=ax,
+        medianprops={"color": "black"},
+        whiskerprops={"color": "black"},
+        capprops={"visible": False},
     )
 
     box_colors = [c for i in range(n_groups) for c in palette]
@@ -70,18 +83,28 @@ def scatter_boxplot(df, x, y, group=None, palette='RdBu_r', order=None, ax=None,
 
     for patch, color in zip(box_patches, box_colors):
         patch.set_facecolor(color)
-        patch.set_edgecolor('black')
+        patch.set_edgecolor("black")
 
     # Add hatches to the second box in each pair
-    hatches = ['', '///']
+    hatches = ["", "///"]
     for i, patch in enumerate(box_patches):
         if i >= n_items:
             patch.set_hatch(hatches[1])
 
     sns.stripplot(
-        x=x, y=y, hue=group, data=df, marker='o', color='0.9', alpha=0.4,
-        edgecolor='0.1', linewidth=0.15, dodge=True, palette=palette,
-        ax=ax, zorder=10
+        x=x,
+        y=y,
+        hue=group,
+        data=df,
+        marker="o",
+        color="0.9",
+        alpha=0.4,
+        edgecolor="0.1",
+        linewidth=0.15,
+        dodge=True,
+        palette=palette,
+        ax=ax,
+        zorder=10,
     )
 
     set_collection_colors(ax, box_colors)
@@ -99,7 +122,7 @@ def scatter_boxplot(df, x, y, group=None, palette='RdBu_r', order=None, ax=None,
     return ax
 
 
-def kde_boxplot(df, x, y, direction='horizontal', palette=None, alpha=0.5, cut=2):
+def kde_boxplot(df, x, y, direction="horizontal", palette=None, alpha=0.5, cut=2):
     """
     Create a combined KDE (violin) and box plot.
 
@@ -129,8 +152,14 @@ def kde_boxplot(df, x, y, direction='horizontal', palette=None, alpha=0.5, cut=2
         palette = get_default_palette()
 
     ax = sns.violinplot(
-        y=y, x=x, data=df, palette=palette, dodge=False,
-        scale="width", inner=None, cut=cut
+        y=y,
+        x=x,
+        data=df,
+        palette=palette,
+        dodge=False,
+        scale="width",
+        inner=None,
+        cut=cut,
     )
 
     xlim = ax.get_xlim()
@@ -141,12 +170,12 @@ def kde_boxplot(df, x, y, direction='horizontal', palette=None, alpha=0.5, cut=2
         bbox = violin.get_paths()[0].get_extents()
         x0, y0, width, height = bbox.bounds
 
-        if direction == 'horizontal':
+        if direction == "horizontal":
             violin.set_clip_path(
                 plt.Rectangle((x0, y0), width, height / 2, transform=ax.transData)
             )
             dot_offset = np.asarray([0, 0.15])
-        elif direction == 'vertical':
+        elif direction == "vertical":
             violin.set_clip_path(
                 plt.Rectangle((x0, y0), width / 2, height, transform=ax.transData)
             )
@@ -154,14 +183,28 @@ def kde_boxplot(df, x, y, direction='horizontal', palette=None, alpha=0.5, cut=2
 
     # Plot box plots
     sns.boxplot(
-        y=y, x=x, data=df, saturation=1, showfliers=False,
-        width=0.3, linewidth=1.5, boxprops={'zorder': 3, 'facecolor': 'none'}, ax=ax
+        y=y,
+        x=x,
+        data=df,
+        saturation=1,
+        showfliers=False,
+        width=0.3,
+        linewidth=1.5,
+        boxprops={"zorder": 3, "facecolor": "none"},
+        ax=ax,
     )
 
     old_len_collections = len(ax.collections)
     sns.stripplot(
-        y=y, x=x, data=df, marker='o', color='0.9', edgecolor='0.1',
-        alpha=0.25, linewidth=0.5, ax=ax
+        y=y,
+        x=x,
+        data=df,
+        marker="o",
+        color="0.9",
+        edgecolor="0.1",
+        alpha=0.25,
+        linewidth=0.5,
+        ax=ax,
     )
     for dots in ax.collections[old_len_collections:]:
         dots.set_offsets(dots.get_offsets() + dot_offset)
@@ -171,9 +214,21 @@ def kde_boxplot(df, x, y, direction='horizontal', palette=None, alpha=0.5, cut=2
     return ax
 
 
-def scatter_barplot(df, x, y, group=None, palette='RdBu_r', ax=None, order=None,
-                    ci=95, use_legend=False, reverse_hatches=False, plot_points=True,
-                    connect_points=True, color_by_group=False):
+def scatter_barplot(
+    df,
+    x,
+    y,
+    group=None,
+    palette="RdBu_r",
+    ax=None,
+    order=None,
+    ci=95,
+    use_legend=False,
+    reverse_hatches=False,
+    plot_points=True,
+    connect_points=True,
+    color_by_group=False,
+):
     """
     Create a bar plot with individual data points.
 
@@ -232,25 +287,47 @@ def scatter_barplot(df, x, y, group=None, palette='RdBu_r', ax=None, order=None,
 
     # Plot bars with error bars
     bar_plot = sns.barplot(
-        x=x, y=y, hue=group, data=df, palette=palette,
-        order=order, hue_order=hue_order, ci=ci, ax=ax,
-        edgecolor='black', saturation=1, linewidth=1.5, zorder=2,
-        errcolor='black', errwidth=1.5
+        x=x,
+        y=y,
+        hue=group,
+        data=df,
+        palette=palette,
+        order=order,
+        hue_order=hue_order,
+        ci=ci,
+        ax=ax,
+        edgecolor="black",
+        saturation=1,
+        linewidth=1.5,
+        zorder=2,
+        errcolor="black",
+        errwidth=1.5,
     )
 
     # Plot individual points
     if plot_points:
         dodge = True if group is not None else False
         sns.stripplot(
-            x=x, y=y, hue=group, data=df, marker='o', color='0.9',
-            alpha=0.4, edgecolor='0.1', linewidth=0.3, dodge=dodge,
-            palette=palette, ax=ax, order=order, zorder=3
+            x=x,
+            y=y,
+            hue=group,
+            data=df,
+            marker="o",
+            color="0.9",
+            alpha=0.4,
+            edgecolor="0.1",
+            linewidth=0.3,
+            dodge=dodge,
+            palette=palette,
+            ax=ax,
+            order=order,
+            zorder=3,
         )
 
     # Style error bars
     for line in ax.lines:
-        if line.get_linestyle() == '-':
-            line.set_color('black')
+        if line.get_linestyle() == "-":
+            line.set_color("black")
             line.set_linewidth(1.5)
             line.set_zorder(20)
 
@@ -263,15 +340,19 @@ def scatter_barplot(df, x, y, group=None, palette='RdBu_r', ax=None, order=None,
             # seaborn has already applied palette colors by hue when palette is a dict,
             # but we explicitly set them here for robustness.
             if isinstance(palette, dict):
-                group_color_list = [palette.get(g, 'grey') for g in hue_order]
+                group_color_list = [palette.get(g, "grey") for g in hue_order]
             else:
-                group_color_list = list(palette) if hasattr(palette, '__iter__') else [palette] * n_groups
+                group_color_list = (
+                    list(palette)
+                    if hasattr(palette, "__iter__")
+                    else [palette] * n_groups
+                )
             box_colors = []
             for group_idx, container in enumerate(ax.containers[:n_groups]):
                 grp_color = group_color_list[group_idx % len(group_color_list)]
                 for patch in container:
                     patch.set_facecolor(grp_color)
-                    patch.set_edgecolor('black')
+                    patch.set_edgecolor("black")
                 box_colors.extend([grp_color] * len(container))
             # No hatches when color_by_group=True (colors already differentiate groups)
         else:
@@ -280,7 +361,7 @@ def scatter_barplot(df, x, y, group=None, palette='RdBu_r', ax=None, order=None,
             for group_idx, container in enumerate(ax.containers[:n_groups]):
                 for item_idx, patch in enumerate(container):
                     patch.set_facecolor(palette[item_idx % len(palette)])
-                    patch.set_edgecolor('black')
+                    patch.set_edgecolor("black")
 
             # Add hatches to the second hue group's bars
             if len(ax.containers) >= 2:
@@ -290,17 +371,21 @@ def scatter_barplot(df, x, y, group=None, palette='RdBu_r', ax=None, order=None,
                         width, height = patch.get_width(), patch.get_height()
 
                         hatch_patch = plt.Rectangle(
-                            (x_pos, y_pos), width, height,
-                            facecolor='none', hatch='///',
+                            (x_pos, y_pos),
+                            width,
+                            height,
+                            facecolor="none",
+                            hatch="///",
                             edgecolor=patch.get_facecolor(),
-                            linewidth=0, zorder=1
+                            linewidth=0,
+                            zorder=1,
                         )
                         ax.add_patch(hatch_patch)
 
-                        patch.set_facecolor('none')
+                        patch.set_facecolor("none")
                         patch.set_alpha(1)
                     else:
-                        patch.set_hatch('///')
+                        patch.set_hatch("///")
 
         set_collection_colors(ax, box_colors)
 
@@ -322,9 +407,21 @@ def scatter_barplot(df, x, y, group=None, palette='RdBu_r', ax=None, order=None,
     return ax
 
 
-def plot_regressor_raster(features, times=None, labels=None, cmap='viridis', ax=None,
-                          aspect='auto', xlabel='Time (s)', ylabel='Regressor',
-                          colorbar=True, vmin=None, vmax=None, zscore=False, **kwargs):
+def plot_regressor_raster(
+    features,
+    times=None,
+    labels=None,
+    cmap="viridis",
+    ax=None,
+    aspect="auto",
+    xlabel="Time (s)",
+    ylabel="Regressor",
+    colorbar=True,
+    vmin=None,
+    vmax=None,
+    zscore=False,
+    **kwargs,
+):
     """
     Create a raster plot of regressors over time.
 
@@ -387,7 +484,9 @@ def plot_regressor_raster(features, times=None, labels=None, cmap='viridis', ax=
     """
     # Handle list of arrays
     if isinstance(features, list):
-        features = np.column_stack([np.atleast_2d(f).T if f.ndim == 1 else f for f in features])
+        features = np.column_stack(
+            [np.atleast_2d(f).T if f.ndim == 1 else f for f in features]
+        )
 
     # Ensure features is 2D with shape (n_timepoints, n_regressors)
     features = np.atleast_2d(features)
@@ -426,10 +525,10 @@ def plot_regressor_raster(features, times=None, labels=None, cmap='viridis', ax=
         aspect=aspect,
         cmap=cmap,
         extent=extent,
-        interpolation='nearest',
+        interpolation="nearest",
         vmin=vmin,
         vmax=vmax,
-        **kwargs
+        **kwargs,
     )
 
     # Set labels
@@ -442,11 +541,11 @@ def plot_regressor_raster(features, times=None, labels=None, cmap='viridis', ax=
         ax.set_yticklabels(labels)
     else:
         ax.set_yticks(np.arange(n_regressors))
-        ax.set_yticklabels([f'R{i+1}' for i in range(n_regressors)])
+        ax.set_yticklabels([f"R{i+1}" for i in range(n_regressors)])
 
     # Add colorbar
     if colorbar:
-        plt.colorbar(im, ax=ax, shrink=0.8, label='Value')
+        plt.colorbar(im, ax=ax, shrink=0.8, label="Value")
 
     remove_top_right_spines(ax)
 
@@ -480,14 +579,18 @@ def plot_correlation_matrices(out_fn, title, n_values, matrices, labels, idxs, v
         plt.subplot(1, n_values, i + 1)
 
         sns.heatmap(
-            matrices[idxs][i], square=True, cbar_kws={"shrink": .25},
-            cmap='RdBu_r', vmax=vmax, vmin=-vmax
+            matrices[idxs][i],
+            square=True,
+            cbar_kws={"shrink": 0.25},
+            cmap="RdBu_r",
+            vmax=vmax,
+            vmin=-vmax,
         )
 
-        plt.title(f'{labels[idxs[i]]}')
+        plt.title(f"{labels[idxs[i]]}")
 
     plt.suptitle(title, y=0.75)
     plt.tight_layout()
 
-    plt.savefig(out_fn, bbox_inches='tight')
-    plt.close('all')
+    plt.savefig(out_fn, bbox_inches="tight")
+    plt.close("all")

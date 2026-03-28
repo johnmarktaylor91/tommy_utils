@@ -7,49 +7,48 @@ subpackage to reduce code duplication.
 
 import matplotlib.pyplot as plt
 import seaborn as sns
-from neuromaps.datasets import fetch_fslr, fetch_fsaverage, fetch_civet
+from neuromaps.datasets import fetch_civet, fetch_fsaverage, fetch_fslr
 from neuromaps.transforms import (
-    mni152_to_fslr,
-    mni152_to_fsaverage,
-    mni152_to_civet,
-    fsaverage_to_fsaverage,
-    fsaverage_to_fslr,
-    fsaverage_to_civet,
-    fslr_to_fsaverage,
-    fslr_to_fslr,
-    fslr_to_civet,
+    civet_to_civet,
     civet_to_fsaverage,
     civet_to_fslr,
-    civet_to_civet,
+    fsaverage_to_civet,
+    fsaverage_to_fsaverage,
+    fsaverage_to_fslr,
+    fslr_to_civet,
+    fslr_to_fsaverage,
+    fslr_to_fslr,
+    mni152_to_civet,
+    mni152_to_fsaverage,
+    mni152_to_fslr,
 )
-
 
 # Valid mesh densities for each surface type
 VALID_DENSITIES = {
-    'fsaverage': ['3k', '10k', '41k', '164k'],
-    'fslr': ['4k', '8k', '32k', '164k'],
-    'civet': ['41k', '164k'],
+    "fsaverage": ["3k", "10k", "41k", "164k"],
+    "fslr": ["4k", "8k", "32k", "164k"],
+    "civet": ["41k", "164k"],
 }
 
 # Transform functions for volume to surface conversion
 _TRANSFORM_FUNCS = {
-    'fsaverage': (mni152_to_fsaverage, 'fsavg_density'),
-    'fslr': (mni152_to_fslr, 'fslr_density'),
-    'civet': (mni152_to_civet, 'civet_density'),
+    "fsaverage": (mni152_to_fsaverage, "fsavg_density"),
+    "fslr": (mni152_to_fslr, "fslr_density"),
+    "civet": (mni152_to_civet, "civet_density"),
 }
 
 # Transform functions for surface-to-surface resampling
 # All share signature: func(data, target_density, hemi=None, method='linear')
 _SURF_TO_SURF_FUNCS = {
-    ('fsaverage', 'fsaverage'): fsaverage_to_fsaverage,
-    ('fsaverage', 'fslr'):      fsaverage_to_fslr,
-    ('fsaverage', 'civet'):     fsaverage_to_civet,
-    ('fslr',      'fsaverage'): fslr_to_fsaverage,
-    ('fslr',      'fslr'):      fslr_to_fslr,
-    ('fslr',      'civet'):     fslr_to_civet,
-    ('civet',     'fsaverage'): civet_to_fsaverage,
-    ('civet',     'fslr'):      civet_to_fslr,
-    ('civet',     'civet'):     civet_to_civet,
+    ("fsaverage", "fsaverage"): fsaverage_to_fsaverage,
+    ("fsaverage", "fslr"): fsaverage_to_fslr,
+    ("fsaverage", "civet"): fsaverage_to_civet,
+    ("fslr", "fsaverage"): fslr_to_fsaverage,
+    ("fslr", "fslr"): fslr_to_fslr,
+    ("fslr", "civet"): fslr_to_civet,
+    ("civet", "fsaverage"): civet_to_fsaverage,
+    ("civet", "fslr"): civet_to_fslr,
+    ("civet", "civet"): civet_to_civet,
 }
 
 
@@ -62,7 +61,7 @@ def get_default_palette():
     list
         List of RGB color tuples
     """
-    return sns.cubehelix_palette(start=0.5, rot=-.5, dark=0.5, light=0.9)[::-1]
+    return sns.cubehelix_palette(start=0.5, rot=-0.5, dark=0.5, light=0.9)[::-1]
 
 
 def remove_top_right_spines(ax):
@@ -74,8 +73,8 @@ def remove_top_right_spines(ax):
     ax : matplotlib.axes.Axes
         Axes to modify
     """
-    ax.spines['right'].set_visible(False)
-    ax.spines['top'].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["top"].set_visible(False)
 
 
 def save_and_close_figure(fig_or_plt, out_fn, transparent=False, dpi=300):
@@ -94,21 +93,13 @@ def save_and_close_figure(fig_or_plt, out_fn, transparent=False, dpi=300):
         Resolution for saved figure
     """
     if out_fn:
-        if hasattr(fig_or_plt, 'savefig'):
+        if hasattr(fig_or_plt, "savefig"):
             fig_or_plt.savefig(
-                out_fn,
-                bbox_inches='tight',
-                transparent=transparent,
-                dpi=dpi
+                out_fn, bbox_inches="tight", transparent=transparent, dpi=dpi
             )
         else:
-            plt.savefig(
-                out_fn,
-                bbox_inches='tight',
-                transparent=transparent,
-                dpi=dpi
-            )
-        plt.close('all')
+            plt.savefig(out_fn, bbox_inches="tight", transparent=transparent, dpi=dpi)
+        plt.close("all")
 
 
 def fetch_surface(surf_type, density):
@@ -147,15 +138,15 @@ def fetch_surface(surf_type, density):
             f"Valid options: {valid_densities}"
         )
 
-    if surf_type == 'fsaverage':
+    if surf_type == "fsaverage":
         return fetch_fsaverage(density=density)
-    elif surf_type == 'fslr':
+    elif surf_type == "fslr":
         return fetch_fslr(density=density)
-    elif surf_type == 'civet':
+    elif surf_type == "civet":
         return fetch_civet(density=density)
 
 
-def transform_volume_to_surface(ds, surf_type, target_density, method='linear'):
+def transform_volume_to_surface(ds, surf_type, target_density, method="linear"):
     """
     Transform volume data to surface representation.
 
@@ -187,7 +178,7 @@ def transform_volume_to_surface(ds, surf_type, target_density, method='linear'):
         )
 
     transform_func, density_param = _TRANSFORM_FUNCS[surf_type]
-    kwargs = {density_param: target_density, 'method': method}
+    kwargs = {density_param: target_density, "method": method}
     return transform_func(ds, **kwargs)
 
 
@@ -263,11 +254,7 @@ def connect_grouped_points(ax, alpha=0.15, linewidth=0.5, zorder=None):
     """
     for ax1, ax2 in chunkwise(ax.collections, size=2):
         for (x0, y0), (x1, y1) in zip(ax1.get_offsets(), ax2.get_offsets()):
-            plot_kwargs = {
-                'color': 'black',
-                'alpha': alpha,
-                'linewidth': linewidth
-            }
+            plot_kwargs = {"color": "black", "alpha": alpha, "linewidth": linewidth}
             if zorder is not None:
-                plot_kwargs['zorder'] = zorder
+                plot_kwargs["zorder"] = zorder
             ax.plot([x0, x1], [y0, y1], **plot_kwargs)

@@ -13,44 +13,34 @@ Major components:
 - stats: Statistical testing for neuroimaging
 """
 
-# Import refactored subpackages
-from . import config
-from . import encoding
-from . import fmri
-from . import nlp
-from . import visualization
-
 # Import other modules
-from . import (
-	decomp,
-	stats,
-	misc
-)
-
-# Backward compatibility: expose submodules at top level
-from .fmri import afni, atlas, fmriprep
+# Import refactored subpackages
+from . import config, decomp, encoding, fmri, misc, nlp, stats, visualization
 from .encoding import delayer
 from .encoding import solvers as custom_solvers
 
-__version__ = '0.2.0'
-__date__ = '2025-01-06'
-__author__ = 'Tommy Botch'
+# Backward compatibility: expose submodules at top level
+from .fmri import afni, atlas, fmriprep
+
+__version__ = "0.2.0"
+__date__ = "2025-01-06"
+__author__ = "Tommy Botch"
 
 __all__ = [
-	# Refactored subpackages
-	'config',
-	'encoding',
-	'fmri',
-	'nlp',
-	'visualization',
-	# Other modules
-	'decomp',
-	'stats',
-	'misc',
-	# Backward compatibility: top-level access to submodules
-	'afni',
-	'atlas',
-	'delayer',
-	'fmriprep',
-	'custom_solvers',
+    # Refactored subpackages
+    "config",
+    "encoding",
+    "fmri",
+    "nlp",
+    "visualization",
+    # Other modules
+    "decomp",
+    "stats",
+    "misc",
+    # Backward compatibility: top-level access to submodules
+    "afni",
+    "atlas",
+    "delayer",
+    "fmriprep",
+    "custom_solvers",
 ]

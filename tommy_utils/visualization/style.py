@@ -12,8 +12,8 @@ import seaborn as sns
 def figure_style(
     font_size=7,
     scatter_size=10,
-    axes_color='black',
-    font='Liberation Sans',
+    axes_color="black",
+    font="Liberation Sans",
     fig_size=(4, 4),
     **kwargs
 ):
@@ -64,6 +64,6 @@ def figure_style(
     sns.set_theme(style="ticks", context="paper", font=font, rc=rc_defaults)
 
     # Ensure vector font embedding compatibility
-    mpl.rcParams['pdf.fonttype'] = 42
-    mpl.rcParams['ps.fonttype'] = 42
-    mpl.rcParams['backend'] = 'QtAgg'
+    mpl.rcParams["pdf.fonttype"] = 42
+    mpl.rcParams["ps.fonttype"] = 42
+    mpl.rcParams["backend"] = "QtAgg"

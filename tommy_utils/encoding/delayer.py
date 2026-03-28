@@ -3,7 +3,7 @@
 
 import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
-from sklearn.utils.validation import check_is_fitted, check_array
+from sklearn.utils.validation import check_array, check_is_fitted
 
 
 class Delayer(BaseEstimator, TransformerMixin):
@@ -53,7 +53,7 @@ class Delayer(BaseEstimator, TransformerMixin):
         -------
         self : returns an instance of self.
         """
-        X = check_array(X, dtype='numeric')
+        X = check_array(X, dtype="numeric")
         self.n_features_in_ = X.shape[1]
         return self
 
@@ -75,14 +75,12 @@ class Delayer(BaseEstimator, TransformerMixin):
 
         n_samples, n_features = X.shape
         if n_features != self.n_features_in_:
-            raise ValueError(
-                'Different number of features in X than during fit.')
+            raise ValueError("Different number of features in X than during fit.")
 
         if self.delays is None:
             return X
 
-        X_delayed = np.zeros((n_samples, n_features * len(self.delays)),
-                             dtype=X.dtype)
+        X_delayed = np.zeros((n_samples, n_features * len(self.delays)), dtype=X.dtype)
         for idx, delay in enumerate(self.delays):
             beg, end = idx * n_features, (idx + 1) * n_features
             if delay == 0:
@@ -90,7 +88,7 @@ class Delayer(BaseEstimator, TransformerMixin):
             elif delay > 0:
                 X_delayed[delay:, beg:end] = X[:-delay]
             elif delay < 0:
-                X_delayed[:-abs(delay), beg:end] = X[abs(delay):]
+                X_delayed[: -abs(delay), beg:end] = X[abs(delay) :]
 
         return X_delayed
 

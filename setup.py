@@ -50,6 +50,7 @@ core_dependencies = [
     'tqdm',
     'regex',
     'einops',
+    'statsmodels',
 ]
 
 setup(

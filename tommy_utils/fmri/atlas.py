@@ -6,30 +6,35 @@ It supports various atlas formats and handles region overlaps and priorities.
 """
 
 import os
+
+import nibabel as nib
 import numpy as np
 import pandas as pd
-import nibabel as nib
 from nilearn.image import resample_to_img
 
-# Import visualization for surface transformations
-from ..visualization import vol_to_surf, numpy_to_surface
 from ..config.paths import get_atlas_dir
+
+# Import visualization for surface transformations
+from ..visualization import numpy_to_surface, vol_to_surf
 
 # Get the data directory from centralized config
 DATA_DIR = str(get_atlas_dir())
 
 
 ATLAS_REGIONS = {
-    'glasser': {
-        'sensory_auditory': ['Early auditory', 'A4', 'A5'],
-        'early_visual': ['V1', 'V2', 'V3'],
-        'late_visual': ['LOC', 'FFC', 'PHA'],
-        'language': ['PSL', 'STG', 'STS', 'TE1', 'IFJ', 'IFS'],
-        'multimodal': ['PostCin', 'AntCin', 'POS', 'TPOJ', 'mPFC']
+    "glasser": {
+        "sensory_auditory": ["Early auditory", "A4", "A5"],
+        "early_visual": ["V1", "V2", "V3"],
+        "late_visual": ["LOC", "FFC", "PHA"],
+        "language": ["PSL", "STG", "STS", "TE1", "IFJ", "IFS"],
+        "multimodal": ["PostCin", "AntCin", "POS", "TPOJ", "mPFC"],
     }
 }
 
-def load_combined_atlas(target_density='41k', prob_threshold=0.3, overlap_threshold=0.5):
+
+def load_combined_atlas(
+    target_density="41k", prob_threshold=0.3, overlap_threshold=0.5
+):
     """Load and combine multiple brain atlases into a single unified atlas.
 
     This function loads multiple atlases (Fedorenko, Glasser, and visual ROIs) and combines them
@@ -58,41 +63,40 @@ def load_combined_atlas(target_density='41k', prob_threshold=0.3, overlap_thresh
 
     # Step 1: Load Fedorenko atlases (language, ToM, MD)
     # These are probability-based atlases that are thresholded to create binary masks
-    fedorenko_atlases = ['language', 'ToM', 'MD']
+    fedorenko_atlases = ["language", "ToM", "MD"]
     all_atlases = [
         load_fedorenko_atlas(
             atlas_type=atlas,
             target_density=target_density,
-            return_type='thresholded',
-            prob_threshold=prob_threshold  # Threshold for probability maps
-        ) for atlas in fedorenko_atlases
+            return_type="thresholded",
+            prob_threshold=prob_threshold,  # Threshold for probability maps
+        )
+        for atlas in fedorenko_atlases
     ]
     all_atlases, labels = [list(x) for x in zip(*all_atlases)]
 
     # Step 2: Load Glasser atlas
     # This is a structural atlas with predefined regions
     glasser, glasser_labels = load_glasser_atlas(
-        atlas_format='surface',
+        atlas_format="surface",
         target_density=target_density,
         data_dir=DATA_DIR,
-        regions=['Early auditory', 'A4', 'A5']
+        regions=["Early auditory", "A4", "A5"],
     )
 
     # Step 3: Load visual ROIs atlas
     # This contains visual stream regions from NSD dataset
     visual_atlas, visual_labels = load_visual_rois(
-        atlas_type='nsd_streams',
-        target_density=target_density,
-        data_dir=DATA_DIR
+        atlas_type="nsd_streams", target_density=target_density, data_dir=DATA_DIR
     )
 
     # Step 4: Prepare atlases for combination
     # Order matters for the combination process
-    atlas_names = ['visual'] + ['auditory'] + fedorenko_atlases
+    atlas_names = ["visual"] + ["auditory"] + fedorenko_atlases
     all_atlases = [visual_atlas] + [glasser] + all_atlases
     labels = [visual_labels] + [glasser_labels] + labels
 
-    atlas_priority = ['ToM', 'MD', 'language', 'visual', 'auditory']
+    atlas_priority = ["ToM", "MD", "language", "visual", "auditory"]
     # Step 5: Combine atlases with priority order
     # Priority determines which atlas takes precedence in overlapping regions
     # Higher priority atlases (earlier in list) override lower priority ones
@@ -101,14 +105,19 @@ def load_combined_atlas(target_density='41k', prob_threshold=0.3, overlap_thresh
         atlas_names=atlas_names,
         atlas_labels=labels,
         overlap_threshold=overlap_threshold,  # Full overlap required for replacement
-        atlas_priority=atlas_priority # Priority order
+        atlas_priority=atlas_priority,  # Priority order
     )
 
     return combined_atlas, combined_labels
 
 
-def load_atlas_set(atlases, target_density='41k', prob_threshold=0.3,
-                   overlap_threshold=0.5, atlas_priority=None):
+def load_atlas_set(
+    atlases,
+    target_density="41k",
+    prob_threshold=0.3,
+    overlap_threshold=0.5,
+    atlas_priority=None,
+):
     """Load and combine a user-specified set of atlases.
 
     A flexible alternative to load_combined_atlas that lets callers choose
@@ -142,23 +151,29 @@ def load_atlas_set(atlases, target_density='41k', prob_threshold=0.3,
         (e.g. 'early', 'midventral', 'ventral', 'midlateral', 'lateral',
         'midparietal', 'parietal').
     """
-    _FEDORENKO = {'MD', 'language', 'ToM'}
+    _FEDORENKO = {"MD", "language", "ToM"}
     atlas_list, atlas_names, atlas_labels = [], [], []
 
     for name in atlases:
-        if name == 'visual':
+        if name == "visual":
             data, labels = load_visual_rois(
-                atlas_type='nsd_streams', target_density=target_density, data_dir=DATA_DIR
+                atlas_type="nsd_streams",
+                target_density=target_density,
+                data_dir=DATA_DIR,
             )
         elif name in _FEDORENKO:
             data, labels = load_fedorenko_atlas(
-                atlas_type=name, target_density=target_density,
-                return_type='thresholded', prob_threshold=prob_threshold
+                atlas_type=name,
+                target_density=target_density,
+                return_type="thresholded",
+                prob_threshold=prob_threshold,
             )
-        elif name == 'auditory':
+        elif name == "auditory":
             data, labels = load_glasser_atlas(
-                atlas_format='surface', target_density=target_density,
-                data_dir=DATA_DIR, regions=['Early auditory', 'A4', 'A5']
+                atlas_format="surface",
+                target_density=target_density,
+                data_dir=DATA_DIR,
+                regions=["Early auditory", "A4", "A5"],
             )
         else:
             raise ValueError(
@@ -174,14 +189,15 @@ def load_atlas_set(atlases, target_density='41k', prob_threshold=0.3,
         atlas_names=atlas_names,
         atlas_labels=atlas_labels,
         overlap_threshold=overlap_threshold,
-        atlas_priority=atlas_priority
+        atlas_priority=atlas_priority,
     )
 
     # Promote visual shorthands: set Aggregate Label = Area Name for visual parcels
-    if 'visual' in atlases:
-        visual_mask = combined_labels['Aggregate Label'] == 'visual'
-        combined_labels.loc[visual_mask, 'Aggregate Label'] = \
-            combined_labels.loc[visual_mask, 'Area Name']
+    if "visual" in atlases:
+        visual_mask = combined_labels["Aggregate Label"] == "visual"
+        combined_labels.loc[visual_mask, "Aggregate Label"] = combined_labels.loc[
+            visual_mask, "Area Name"
+        ]
 
     return combined_atlas, combined_labels
 
@@ -201,12 +217,15 @@ def _get_region_label(label_df, label, atlas_name):
     if label_df is None:
         return atlas_name
 
-    label_info = label_df[label_df['Parcel Index'] == int(label)]
+    label_info = label_df[label_df["Parcel Index"] == int(label)]
     if not label_info.empty:
-        return label_info['Aggregate Label'].iloc[0]
+        return label_info["Aggregate Label"].iloc[0]
     return f"unknown_{label}"
 
-def _find_overlapping_regions(atlas_list, atlas_names, atlas_labels, overlap_threshold=0.5):
+
+def _find_overlapping_regions(
+    atlas_list, atlas_names, atlas_labels, overlap_threshold=0.5
+):
     """Find all regions and their overlaps across atlases.
 
     Args:
@@ -249,26 +268,39 @@ def _find_overlapping_regions(atlas_list, atlas_names, atlas_labels, overlap_thr
         # Check each region for overlaps with other atlases
         for label in unique_labels:
             region_label = _get_region_label(label_df, label, atlas_name)
-            region_mask = (atlas == label)
+            region_mask = atlas == label
 
             # Check overlap with all other atlases
-            for other_idx, (other_atlas, other_name) in enumerate(zip(atlas_list, atlas_names)):
+            for other_idx, (other_atlas, other_name) in enumerate(
+                zip(atlas_list, atlas_names)
+            ):
                 if other_idx == atlas_idx:
                     continue
 
-                other_label_df = atlas_labels[other_idx] if atlas_labels is not None else None
+                other_label_df = (
+                    atlas_labels[other_idx] if atlas_labels is not None else None
+                )
 
                 # Check overlap with each region in other atlas
                 for other_label in np.unique(other_atlas)[1:]:  # Skip 0
-                    other_mask = (other_atlas == other_label)
-                    other_region_label = _get_region_label(other_label_df, other_label, other_name)
+                    other_mask = other_atlas == other_label
+                    other_region_label = _get_region_label(
+                        other_label_df, other_label, other_name
+                    )
 
                     # Calculate overlap ratio in both directions
-                    overlap_ratio_forward = np.sum(region_mask & other_mask) / np.sum(region_mask)
-                    overlap_ratio_backward = np.sum(region_mask & other_mask) / np.sum(other_mask)
+                    overlap_ratio_forward = np.sum(region_mask & other_mask) / np.sum(
+                        region_mask
+                    )
+                    overlap_ratio_backward = np.sum(region_mask & other_mask) / np.sum(
+                        other_mask
+                    )
 
                     # Record overlap if either direction exceeds threshold
-                    if overlap_ratio_forward >= overlap_threshold or overlap_ratio_backward >= overlap_threshold:
+                    if (
+                        overlap_ratio_forward >= overlap_threshold
+                        or overlap_ratio_backward >= overlap_threshold
+                    ):
                         # Record overlap in both directions
                         if other_region_label not in overlaps[region_label]:
                             overlaps[region_label].append(other_region_label)
@@ -277,8 +309,11 @@ def _find_overlapping_regions(atlas_list, atlas_names, atlas_labels, overlap_thr
 
     return regions, overlaps
 
+
 # Atlas Loading Functions
-def load_fedorenko_probabilities(atlas_type='language', target_density='10k', data_dir=None):
+def load_fedorenko_probabilities(
+    atlas_type="language", target_density="10k", data_dir=None
+):
     """Load raw probability maps from Fedorenko atlas.
 
     Args:
@@ -296,32 +331,27 @@ def load_fedorenko_probabilities(atlas_type='language', target_density='10k', da
 
     # Dictionary mapping atlas types to their filenames
     atlas_fns = {
-        'language': {
-            'prob_top10': {'lh': 'LH_LanA_n804.nii.gz',
-                          'rh': 'RH_LanA_n804.nii.gz'}
+        "language": {
+            "prob_top10": {"lh": "LH_LanA_n804.nii.gz", "rh": "RH_LanA_n804.nii.gz"}
         },
-        'MD': {
-            'prob_top10': 'MDloc_n691_top10%_atlas.nii'
-        },
-        'ToM': {
-            'prob_top10': 'ToMloc_n198_top10%_atlas.nii'
-        }
+        "MD": {"prob_top10": "MDloc_n691_top10%_atlas.nii"},
+        "ToM": {"prob_top10": "ToMloc_n198_top10%_atlas.nii"},
     }
 
-    data_dir = os.path.join(data_dir, 'fedorenko', atlas_type)
+    data_dir = os.path.join(data_dir, "fedorenko", atlas_type)
 
-    if atlas_type == 'language':
+    if atlas_type == "language":
         # Load left and right hemisphere language atlas files
         hemis = []
-        for hemi, fn in atlas_fns[atlas_type]['prob_top10'].items():
+        for hemi, fn in atlas_fns[atlas_type]["prob_top10"].items():
             fn = os.path.join(data_dir, fn)
             hemis.append(nib.load(fn).get_fdata().squeeze())
 
         # Load and concatenate data
         probabilities = np.concatenate(hemis)
 
-    elif atlas_type in ['MD', 'ToM']:
-        prob_top10_fn = os.path.join(data_dir, atlas_fns[atlas_type]['prob_top10'])
+    elif atlas_type in ["MD", "ToM"]:
+        prob_top10_fn = os.path.join(data_dir, atlas_fns[atlas_type]["prob_top10"])
         atlas_data = nib.load(prob_top10_fn)
 
         # Convert volume to surface
@@ -336,14 +366,17 @@ def load_fedorenko_probabilities(atlas_type='language', target_density='10k', da
         probabilities = np.concatenate([v.darrays[0].data for k, v in data.items()])
 
     # Create labels DataFrame
-    labels = pd.DataFrame({
-        'Parcel Index': [1],
-        'Aggregate Label': [f'{atlas_type}_network_probabilities']
-    })
+    labels = pd.DataFrame(
+        {
+            "Parcel Index": [1],
+            "Aggregate Label": [f"{atlas_type}_network_probabilities"],
+        }
+    )
 
     return probabilities, labels
 
-def load_fedorenko_parcels(atlas_type='language', target_density='10k', data_dir=None):
+
+def load_fedorenko_parcels(atlas_type="language", target_density="10k", data_dir=None):
     """Load parcel labels from Fedorenko atlas.
 
     Args:
@@ -361,48 +394,58 @@ def load_fedorenko_parcels(atlas_type='language', target_density='10k', data_dir
 
     # Dictionary mapping atlas types to their filenames
     atlas_fns = {
-        'language': {
-            'parcels': 'allParcels_language_SN220.nii',
-            'parcel_labels': 'allParcels_language_SN220.txt'
+        "language": {
+            "parcels": "allParcels_language_SN220.nii",
+            "parcel_labels": "allParcels_language_SN220.txt",
         },
-        'MD': {
-            'parcels': 'allParcels-MD-HE197.nii',
-            'parcel_labels': 'allParcels-MD-HE197.txt'
+        "MD": {
+            "parcels": "allParcels-MD-HE197.nii",
+            "parcel_labels": "allParcels-MD-HE197.txt",
         },
-        'ToM': {
-            'parcels': 'allParcels_ToM.nii',
-            'parcel_labels': 'allParcels_ToM.txt'
-        }
+        "ToM": {"parcels": "allParcels_ToM.nii", "parcel_labels": "allParcels_ToM.txt"},
     }
 
-    data_dir = os.path.join(data_dir, 'fedorenko', atlas_type)
+    data_dir = os.path.join(data_dir, "fedorenko", atlas_type)
 
     # Load parcel labels
-    labels_fn = os.path.join(data_dir, atlas_fns[atlas_type]['parcel_labels'])
-    with open(labels_fn, 'r') as f:
+    labels_fn = os.path.join(data_dir, atlas_fns[atlas_type]["parcel_labels"])
+    with open(labels_fn, "r") as f:
         parcel_labels = [line.strip() for line in f.readlines() if line.strip()]
 
     # Load original parcels
-    if atlas_type == 'language':
-        parcels_fn = os.path.join(data_dir, atlas_fns[atlas_type]['parcels'])
+    if atlas_type == "language":
+        parcels_fn = os.path.join(data_dir, atlas_fns[atlas_type]["parcels"])
         parcels_nii = nib.load(parcels_fn)
-        _, data = vol_to_surf(parcels_nii, target_density=target_density, method='nearest')
+        _, data = vol_to_surf(
+            parcels_nii, target_density=target_density, method="nearest"
+        )
         parcels = np.concatenate([v.darrays[0].data for k, v in data.items()])
     else:
-        parcels_fn = os.path.join(data_dir, atlas_fns[atlas_type]['parcels'])
+        parcels_fn = os.path.join(data_dir, atlas_fns[atlas_type]["parcels"])
         parcels_nii = nib.load(parcels_fn)
-        _, data = vol_to_surf(parcels_nii, target_density=target_density, method='nearest')
+        _, data = vol_to_surf(
+            parcels_nii, target_density=target_density, method="nearest"
+        )
         parcels = np.concatenate([v.darrays[0].data for k, v in data.items()])
 
     # Create labels DataFrame
-    labels = pd.DataFrame({
-        'Parcel Index': range(1, len(parcel_labels) + 1),
-        'Aggregate Label': parcel_labels
-    })
+    labels = pd.DataFrame(
+        {
+            "Parcel Index": range(1, len(parcel_labels) + 1),
+            "Aggregate Label": parcel_labels,
+        }
+    )
 
     return np.round(parcels), labels
 
-def load_fedorenko_atlas(atlas_type='language', target_density='10k', prob_threshold=0.25, return_type='thresholded', data_dir=None):
+
+def load_fedorenko_atlas(
+    atlas_type="language",
+    target_density="10k",
+    prob_threshold=0.25,
+    return_type="thresholded",
+    data_dir=None,
+):
     """Load Fedorenko atlas data with options for different return types.
 
     Args:
@@ -423,19 +466,21 @@ def load_fedorenko_atlas(atlas_type='language', target_density='10k', prob_thres
     if data_dir is None:
         data_dir = DATA_DIR
 
-    if return_type == 'probabilities':
+    if return_type == "probabilities":
         return load_fedorenko_probabilities(atlas_type, target_density, data_dir)
 
-    elif return_type == 'parcels':
+    elif return_type == "parcels":
         return load_fedorenko_parcels(atlas_type, target_density, data_dir)
 
-    elif return_type == 'thresholded':
+    elif return_type == "thresholded":
         # Load probabilities and threshold them
         probs, _ = load_fedorenko_probabilities(atlas_type, target_density, data_dir)
         probs[probs < prob_threshold] = 0
 
         # Load original parcel labels for reference
-        parcels, parcel_labels = load_fedorenko_parcels(atlas_type, target_density, data_dir)
+        parcels, parcel_labels = load_fedorenko_parcels(
+            atlas_type, target_density, data_dir
+        )
 
         # Threshold parcels by probabilities
         parcels[probs == 0] = 0
@@ -445,7 +490,10 @@ def load_fedorenko_atlas(atlas_type='language', target_density='10k', prob_thres
     else:
         raise ValueError(f"Unknown return_type: {return_type}")
 
-def load_visual_rois(atlas_type='nsd_streams', target_density='10k', regions=None, data_dir=None):
+
+def load_visual_rois(
+    atlas_type="nsd_streams", target_density="10k", regions=None, data_dir=None
+):
     """Load visual ROI atlases from MGZ files.
 
     Args:
@@ -463,52 +511,67 @@ def load_visual_rois(atlas_type='nsd_streams', target_density='10k', regions=Non
         data_dir = DATA_DIR
 
     # Set atlas-specific paths and files
-    if atlas_type == 'nsd_streams':
-        label_file = 'streams.mgz.ctab'
-        atlas_prefix = 'streams'
-    elif atlas_type == 'Kastner2015':
-        label_file = 'Kastner2015.mgz.ctab'
-        atlas_prefix = 'Kastner2015'
+    if atlas_type == "nsd_streams":
+        label_file = "streams.mgz.ctab"
+        atlas_prefix = "streams"
+    elif atlas_type == "Kastner2015":
+        label_file = "Kastner2015.mgz.ctab"
+        atlas_prefix = "Kastner2015"
     else:
-        raise ValueError(f"Unknown atlas_type: {atlas_type}. Must be 'nsd_streams' or 'Kastner2015'")
+        raise ValueError(
+            f"Unknown atlas_type: {atlas_type}. Must be 'nsd_streams' or 'Kastner2015'"
+        )
 
     # Load label mappings
-    mapping_df = pd.read_csv(os.path.join(data_dir, atlas_type, label_file),
-                            delimiter=' ', header=None, index_col=0)
+    mapping_df = pd.read_csv(
+        os.path.join(data_dir, atlas_type, label_file),
+        delimiter=" ",
+        header=None,
+        index_col=0,
+    )
 
     # Convert to consistent DataFrame format
-    labels = pd.DataFrame({
-        'Parcel Index': mapping_df.index,
-        'Aggregate Label': mapping_df[1]
-    }).reset_index(drop=True)
+    labels = pd.DataFrame(
+        {"Parcel Index": mapping_df.index, "Aggregate Label": mapping_df[1]}
+    ).reset_index(drop=True)
 
     # Filter labels if specific regions requested
     if regions is not None:
-        labels = labels[labels['Aggregate Label'].isin(regions)]
+        labels = labels[labels["Aggregate Label"].isin(regions)]
         if len(labels) == 0:
             raise ValueError(f"None of the requested regions {regions} were found")
 
     # Load data for each hemisphere
     atlas = {}
-    for hemi in ['lh', 'rh']:
-        mgz_file = os.path.join(data_dir, atlas_type, f'{hemi}.{atlas_prefix}.mgz')
+    for hemi in ["lh", "rh"]:
+        mgz_file = os.path.join(data_dir, atlas_type, f"{hemi}.{atlas_prefix}.mgz")
         atlas[hemi] = nib.load(mgz_file).get_fdata()
 
     # Combine hemispheres
-    atlas_data = np.squeeze(np.vstack([atlas['lh'], atlas['rh']]))
+    atlas_data = np.squeeze(np.vstack([atlas["lh"], atlas["rh"]]))
 
     # Filter atlas data to only include requested regions
     if regions is not None:
-        mask = np.isin(atlas_data, labels['Parcel Index'])
+        mask = np.isin(atlas_data, labels["Parcel Index"])
         atlas_data[~mask] = 0
 
     if target_density is not None:
-        surfs, data = numpy_to_surface(atlas_data, target_density=target_density, method='nearest')
+        surfs, data = numpy_to_surface(
+            atlas_data, target_density=target_density, method="nearest"
+        )
         atlas_data = np.concatenate([v.darrays[0].data for k, v in data.items()])
 
     return atlas_data, labels
 
-def load_glasser_atlas(atlas_format='surface', target_density='10k', nifti_fn=None, data_dir=None, regions=None, aggregate_column='Aggregate Label'):
+
+def load_glasser_atlas(
+    atlas_format="surface",
+    target_density="10k",
+    nifti_fn=None,
+    data_dir=None,
+    regions=None,
+    aggregate_column="Aggregate Label",
+):
     """Load Glasser atlas in either surface or volume format.
 
     Args:
@@ -531,12 +594,18 @@ def load_glasser_atlas(atlas_format='surface', target_density='10k', nifti_fn=No
         data_dir = DATA_DIR
 
     # Load and process labels
-    labels = pd.read_csv(os.path.join(data_dir, 'glasser', 'Glasser_Aggregate_Mapping.csv'))
+    labels = pd.read_csv(
+        os.path.join(data_dir, "glasser", "Glasser_Aggregate_Mapping.csv")
+    )
 
     # Clean up aggregate labels
-    labels[aggregate_column] = labels[aggregate_column].str.split('(').str[0].str.strip()
-    labels.loc[labels[aggregate_column].isin(['STGa', 'STGd']), aggregate_column] = 'STG'
-    labels.loc[labels[aggregate_column].isin(['STSv']), aggregate_column] = 'STS'
+    labels[aggregate_column] = (
+        labels[aggregate_column].str.split("(").str[0].str.strip()
+    )
+    labels.loc[labels[aggregate_column].isin(["STGa", "STGd"]), aggregate_column] = (
+        "STG"
+    )
+    labels.loc[labels[aggregate_column].isin(["STSv"]), aggregate_column] = "STS"
 
     # Filter labels if specific regions requested
     if regions is not None:
@@ -544,33 +613,34 @@ def load_glasser_atlas(atlas_format='surface', target_density='10k', nifti_fn=No
         if len(labels) == 0:
             raise ValueError(f"None of the requested regions {regions} were found")
 
-    if atlas_format == 'surface':
+    if atlas_format == "surface":
         from neuromaps.images import annot_to_gifti
         from neuromaps.transforms import fsaverage_to_fsaverage
 
         # Process both hemispheres
-        hemis = {'left': 'L', 'right': 'R'}
+        hemis = {"left": "L", "right": "R"}
         glasser = {}
 
         for hemi, code in hemis.items():
             # Load annotation file
-            annot_file = os.path.join(data_dir, 'glasser', f'{hemi[0]}h.HCP-MMP1.annot')
+            annot_file = os.path.join(data_dir, "glasser", f"{hemi[0]}h.HCP-MMP1.annot")
 
             # Convert to GIFTI
             gifti = annot_to_gifti(parcellation=(annot_file,))[0]
-            glasser[f'map_{hemi}'] = gifti.darrays[0].data
+            glasser[f"map_{hemi}"] = gifti.darrays[0].data
 
             # Downsample to target density
-            gifti_resampled = fsaverage_to_fsaverage(gifti, target_density=target_density,
-                                              hemi=code, method='nearest')[0]
+            gifti_resampled = fsaverage_to_fsaverage(
+                gifti, target_density=target_density, hemi=code, method="nearest"
+            )[0]
 
-            glasser[f'map_{hemi}'] = gifti_resampled.darrays[0].data
+            glasser[f"map_{hemi}"] = gifti_resampled.darrays[0].data
 
-        atlas_data = np.concatenate([glasser['map_left'], glasser['map_right']])
+        atlas_data = np.concatenate([glasser["map_left"], glasser["map_right"]])
 
         # Filter atlas data to only include requested regions
         if regions is not None:
-            mask = np.isin(atlas_data, labels['Parcel Index'])
+            mask = np.isin(atlas_data, labels["Parcel Index"])
             atlas_data[~mask] = 0
 
         # Create mapping from aggregate labels to parcel indices and area names
@@ -581,8 +651,8 @@ def load_glasser_atlas(atlas_format='surface', target_density='10k', nifti_fn=No
             if agg_label not in label_to_indices:
                 label_to_indices[agg_label] = []
                 label_to_areas[agg_label] = []
-            label_to_indices[agg_label].append(row['Parcel Index'])
-            label_to_areas[agg_label].append(row['Area Name'])
+            label_to_indices[agg_label].append(row["Parcel Index"])
+            label_to_areas[agg_label].append(row["Area Name"])
 
         # Create new atlas with combined regions
         new_atlas = np.zeros_like(atlas_data)
@@ -593,17 +663,19 @@ def load_glasser_atlas(atlas_format='surface', target_density='10k', nifti_fn=No
             # Create mask for all regions with this aggregate label
             mask = np.zeros_like(atlas_data, dtype=bool)
             for idx in indices:
-                mask |= (atlas_data == idx)
+                mask |= atlas_data == idx
 
             # Assign new label to all voxels in the combined region
             new_atlas[mask] = next_label
 
             # Add to new labels
-            new_labels.append({
-                'Parcel Index': next_label,
-                'Aggregate Label': agg_label,
-                'Area Names': ', '.join(sorted(set(label_to_areas[agg_label])))
-            })
+            new_labels.append(
+                {
+                    "Parcel Index": next_label,
+                    "Aggregate Label": agg_label,
+                    "Area Names": ", ".join(sorted(set(label_to_areas[agg_label]))),
+                }
+            )
 
             next_label += 1
 
@@ -612,18 +684,20 @@ def load_glasser_atlas(atlas_format='surface', target_density='10k', nifti_fn=No
 
         return atlas_data, labels
 
-    elif atlas_format == 'volume':
+    elif atlas_format == "volume":
         from nilearn.image import resample_to_img
 
-        atlas = nib.load(os.path.join(data_dir, 'glasser', 'MNI_Glasser_HCP_v1.0.nii.gz'))
+        atlas = nib.load(
+            os.path.join(data_dir, "glasser", "MNI_Glasser_HCP_v1.0.nii.gz")
+        )
 
         if nifti_fn is not None:
-            atlas = resample_to_img(atlas, nifti_fn, interpolation='nearest')
+            atlas = resample_to_img(atlas, nifti_fn, interpolation="nearest")
 
         # Filter atlas data to only include requested regions if needed
         if regions is not None:
             data = atlas.get_fdata()
-            mask = np.isin(data, labels['Parcel Index'])
+            mask = np.isin(data, labels["Parcel Index"])
             data[~mask] = 0
             atlas = nib.Nifti1Image(data, atlas.affine, atlas.header)
 
@@ -635,8 +709,8 @@ def load_glasser_atlas(atlas_format='surface', target_density='10k', nifti_fn=No
             if agg_label not in label_to_indices:
                 label_to_indices[agg_label] = []
                 label_to_areas[agg_label] = []
-            label_to_indices[agg_label].append(row['Parcel Index'])
-            label_to_areas[agg_label].append(row['Area Name'])
+            label_to_indices[agg_label].append(row["Parcel Index"])
+            label_to_areas[agg_label].append(row["Area Name"])
 
         # Create new atlas with combined regions
         data = atlas.get_fdata()
@@ -648,17 +722,19 @@ def load_glasser_atlas(atlas_format='surface', target_density='10k', nifti_fn=No
             # Create mask for all regions with this aggregate label
             mask = np.zeros_like(data, dtype=bool)
             for idx in indices:
-                mask |= (data == idx)
+                mask |= data == idx
 
             # Assign new label to all voxels in the combined region
             new_data[mask] = next_label
 
             # Add to new labels
-            new_labels.append({
-                'Parcel Index': next_label,
-                aggregate_column: agg_label,
-                'Area Names': ', '.join(sorted(set(label_to_areas[agg_label])))
-            })
+            new_labels.append(
+                {
+                    "Parcel Index": next_label,
+                    aggregate_column: agg_label,
+                    "Area Names": ", ".join(sorted(set(label_to_areas[agg_label]))),
+                }
+            )
 
             next_label += 1
 
@@ -670,8 +746,11 @@ def load_glasser_atlas(atlas_format='surface', target_density='10k', nifti_fn=No
     else:
         raise ValueError("atlas_format must be either 'surface' or 'volume'")
 
+
 # Atlas Manipulation Functions
-def create_atlas_mask(atlas, labels, label_type='Aggregate Label', selected_labels=None):
+def create_atlas_mask(
+    atlas, labels, label_type="Aggregate Label", selected_labels=None
+):
     """Create a mask volume/surface with only the selected labels.
 
     Args:
@@ -688,8 +767,10 @@ def create_atlas_mask(atlas, labels, label_type='Aggregate Label', selected_labe
 
     assert label_type in labels.columns, f"Label type {label_type} not found in labels"
 
-    idx = [labels[labels[label_type] == label]['Parcel Index'].values
-            for label in selected_labels]
+    idx = [
+        labels[labels[label_type] == label]["Parcel Index"].values
+        for label in selected_labels
+    ]
     idx = np.concatenate(idx)
 
     # Add indices for both hemispheres
@@ -709,7 +790,10 @@ def create_atlas_mask(atlas, labels, label_type='Aggregate Label', selected_labe
 
     return mask
 
-def data_to_parcel(data, atlas, labels, mask=None, coverage_threshold=0.5, average_parcel=True):
+
+def data_to_parcel(
+    data, atlas, labels, mask=None, coverage_threshold=0.5, average_parcel=True
+):
     """Convert voxel-wise/vertex-wise data to parcels using an atlas.
 
     Args:
@@ -732,7 +816,9 @@ def data_to_parcel(data, atlas, labels, mask=None, coverage_threshold=0.5, avera
 
     for label in unique_labels:
         # Get vertices/voxels for this parcel
-        parcel_mask = (atlas == label) | (atlas == (label + 1000))  # Account for both hemispheres
+        parcel_mask = (atlas == label) | (
+            atlas == (label + 1000)
+        )  # Account for both hemispheres
 
         # If mask is provided, only include voxels/vertices that are in the mask
         if mask is not None:
@@ -754,15 +840,12 @@ def data_to_parcel(data, atlas, labels, mask=None, coverage_threshold=0.5, avera
             else:
                 value = parcel_values
 
-            parcel_data.append({
-                'label': label,
-                'value': value,
-                'coverage': coverage
-            })
+            parcel_data.append({"label": label, "value": value, "coverage": coverage})
 
     return pd.DataFrame(parcel_data)
 
-def get_surface_coordinates(target_density='10k', surface='pial'):
+
+def get_surface_coordinates(target_density="10k", surface="pial"):
     """Load fsaverage vertex coordinates for both hemispheres concatenated (LH then RH).
 
     Args:
@@ -778,15 +861,18 @@ def get_surface_coordinates(target_density='10k', surface='pial'):
             For 10k density: shape is (20484, 3).
     """
     from neuromaps.datasets import fetch_fsaverage
+
     surfaces = fetch_fsaverage(density=target_density)
     if surface not in surfaces:
-        raise ValueError(f"Surface '{surface}' not found. Available: {list(surfaces.keys())}")
+        raise ValueError(
+            f"Surface '{surface}' not found. Available: {list(surfaces.keys())}"
+        )
     lh_coords = nib.load(surfaces[surface][0]).darrays[0].data  # (n_verts_lh, 3)
     rh_coords = nib.load(surfaces[surface][1]).darrays[0].data  # (n_verts_rh, 3)
     return np.concatenate([lh_coords, rh_coords], axis=0)
 
 
-def get_seed_vertices_from_atlas(atlas_arr, labels_df, region_name, hemi='lh'):
+def get_seed_vertices_from_atlas(atlas_arr, labels_df, region_name, hemi="lh"):
     """Return per-hemisphere vertex indices (0-indexed) for a named atlas region.
 
     Converts a region name to vertex indices suitable for passing to
@@ -808,17 +894,17 @@ def get_seed_vertices_from_atlas(atlas_arr, labels_df, region_name, hemi='lh'):
         np.ndarray: 0-indexed vertex indices within the specified hemisphere half.
     """
     # Look up the parcel index for the requested region name
-    row = labels_df[labels_df['Aggregate Label'] == region_name]
+    row = labels_df[labels_df["Aggregate Label"] == region_name]
     if len(row) == 0:
         raise ValueError(
             f"Region '{region_name}' not found. "
             f"Available: {labels_df['Aggregate Label'].tolist()}"
         )
-    parcel_idx = int(row['Parcel Index'].iloc[0])
+    parcel_idx = int(row["Parcel Index"].iloc[0])
 
     # Slice to the correct hemisphere half (atlas is always LH-then-RH)
     n_hemi = atlas_arr.shape[0] // 2
-    hemi_atlas = atlas_arr[:n_hemi] if hemi == 'lh' else atlas_arr[n_hemi:]
+    hemi_atlas = atlas_arr[:n_hemi] if hemi == "lh" else atlas_arr[n_hemi:]
 
     # Account for bilateral label convention (LH=label, RH=label+1000)
     mask = (hemi_atlas == parcel_idx) | (hemi_atlas == parcel_idx + 1000)
@@ -866,8 +952,9 @@ def _dist_calc(surf, cortex, source_nodes):
     src_local = np.where(np.isin(cortex, source_nodes))[0].astype(np.int32)
 
     # Compute geodesic distances (in cortex-local space)
-    data = _gdist.compute_gdist(cortex_vertices, cortex_triangles,
-                                source_indices=src_local)
+    data = _gdist.compute_gdist(
+        cortex_vertices, cortex_triangles, source_indices=src_local
+    )
 
     # Map back to full hemisphere (medial wall = 0.0)
     dist_full = np.zeros(len(vertices), dtype=np.float64)
@@ -875,8 +962,9 @@ def _dist_calc(surf, cortex, source_nodes):
     return dist_full
 
 
-def compute_geodesic_distance(seed_indices, hemi='lh', target_density='10k',
-                               surface='pial'):
+def compute_geodesic_distance(
+    seed_indices, hemi="lh", target_density="10k", surface="pial"
+):
     """Compute exact geodesic distance from seed vertices along one cortical hemisphere.
 
     Only cortical (non-medial-wall) vertices are traversed; medial wall vertices
@@ -905,26 +993,25 @@ def compute_geodesic_distance(seed_indices, hemi='lh', target_density='10k',
 
     # Load the hemisphere's surface mesh; fetch_fsaverage returns key -> (lh_path, rh_path)
     surfaces = fetch_fsaverage(density=target_density)
-    hemi_idx = 0 if hemi == 'lh' else 1
+    hemi_idx = 0 if hemi == "lh" else 1
 
-    surf_img  = nib.load(surfaces[surface][hemi_idx])
-    coords    = surf_img.darrays[0].data.astype(np.float64)   # (n_verts, 3)
-    triangles = surf_img.darrays[1].data.astype(np.int32)     # (n_faces, 3)
+    surf_img = nib.load(surfaces[surface][hemi_idx])
+    coords = surf_img.darrays[0].data.astype(np.float64)  # (n_verts, 3)
+    triangles = surf_img.darrays[1].data.astype(np.int32)  # (n_faces, 3)
 
     # Cortical mask: 'medial' surface encodes 1=cortex, 0=medial wall
     cortex_nodes = np.where(
-        nib.load(surfaces['medial'][hemi_idx]).darrays[0].data == 1
+        nib.load(surfaces["medial"][hemi_idx]).darrays[0].data == 1
     )[0]
 
     return _dist_calc(
-        (coords, triangles),
-        cortex_nodes,
-        np.array(seed_indices, dtype=np.int32)
-    )   # shape (n_verts_hemi,)
+        (coords, triangles), cortex_nodes, np.array(seed_indices, dtype=np.int32)
+    )  # shape (n_verts_hemi,)
 
 
-def create_voronoi_zones(atlas, labels, zone_seeds_per_label,
-                          target_density='10k', surface='pial'):
+def create_voronoi_zones(
+    atlas, labels, zone_seeds_per_label, target_density="10k", surface="pial"
+):
     """Assign parcel vertices to spatially contiguous Voronoi zones on the cortical surface.
 
     For each parcel, computes geodesic distance from each provided zone seed to all
@@ -954,15 +1041,17 @@ def create_voronoi_zones(atlas, labels, zone_seeds_per_label,
 
     # Load both hemisphere meshes once upfront — reused for every parcel
     surfaces = fetch_fsaverage(density=target_density)
-    n_hemi   = atlas.shape[0] // 2   # LH/RH boundary in the concatenated atlas
+    n_hemi = atlas.shape[0] // 2  # LH/RH boundary in the concatenated atlas
 
     def _load_mesh(hemi_idx):
         """Return (coords, triangles, cortex_nodes) for one hemisphere."""
-        img  = nib.load(surfaces[surface][hemi_idx])
-        cort = np.where(nib.load(surfaces['medial'][hemi_idx]).darrays[0].data == 1)[0]
-        return (img.darrays[0].data.astype(np.float64),   # (n_verts, 3)
-                img.darrays[1].data.astype(np.int32),     # (n_faces, 3)
-                cort)                                      # cortical vertex indices
+        img = nib.load(surfaces[surface][hemi_idx])
+        cort = np.where(nib.load(surfaces["medial"][hemi_idx]).darrays[0].data == 1)[0]
+        return (
+            img.darrays[0].data.astype(np.float64),  # (n_verts, 3)
+            img.darrays[1].data.astype(np.int32),  # (n_faces, 3)
+            cort,
+        )  # cortical vertex indices
 
     lh_mesh = _load_mesh(0)
     rh_mesh = _load_mesh(1)
@@ -972,11 +1061,11 @@ def create_voronoi_zones(atlas, labels, zone_seeds_per_label,
     for label in np.unique(labels):
         # Collect all parcel vertices — bilateral convention: label and label+1000
         parcel_mask = (atlas == label) | (atlas == label + 1000)
-        region_idx  = np.where(parcel_mask)[0]
+        region_idx = np.where(parcel_mask)[0]
         if len(region_idx) == 0 or label not in zone_seeds_per_label:
             continue
 
-        seeds   = np.asarray(zone_seeds_per_label[label])
+        seeds = np.asarray(zone_seeds_per_label[label])
         n_seeds = len(seeds)
 
         # zone_dists[k, i] = geodesic distance from seed k to parcel vertex i
@@ -984,14 +1073,17 @@ def create_voronoi_zones(atlas, labels, zone_seeds_per_label,
 
         for k, seed_abs in enumerate(seeds):
             # Determine which hemisphere this seed lives on
-            hemi_idx   = 0 if seed_abs < n_hemi else 1
-            offset     = n_hemi if hemi_idx == 1 else 0
+            hemi_idx = 0 if seed_abs < n_hemi else 1
+            offset = n_hemi if hemi_idx == 1 else 0
             seed_local = int(seed_abs - offset)
             coords, triangles, cortex_nodes = lh_mesh if hemi_idx == 0 else rh_mesh
 
             # Compute geodesic distances from this seed to all vertices on its hemisphere
-            d = _dist_calc((coords, triangles), cortex_nodes,
-                           np.array([seed_local], dtype=np.int32))
+            d = _dist_calc(
+                (coords, triangles),
+                cortex_nodes,
+                np.array([seed_local], dtype=np.int32),
+            )
 
             # Copy distances into zone_dists for parcel vertices on the same hemisphere
             for i, abs_idx in enumerate(region_idx):
@@ -1002,15 +1094,16 @@ def create_voronoi_zones(atlas, labels, zone_seeds_per_label,
         # Voronoi: each vertex → nearest seed
         # Medial wall vertices (all-inf column) get zone_id = -1
         has_finite = np.any(np.isfinite(zone_dists), axis=0)
-        zone_ids   = np.where(has_finite, np.argmin(zone_dists, axis=0), -1).astype(int)
+        zone_ids = np.where(has_finite, np.argmin(zone_dists, axis=0), -1).astype(int)
 
         zone_assignments[label] = (region_idx, zone_ids)
 
     return zone_assignments
 
 
-def create_geodesic_bins(atlas, labels, distances, n_bins=5,
-                          target_density='10k', surface='pial'):
+def create_geodesic_bins(
+    atlas, labels, distances, n_bins=5, target_density="10k", surface="pial"
+):
     """Bin parcel vertices into distance-ordered spatially contiguous zones.
 
     Combines create_voronoi_zones (spatial contiguity) with geodesic distance
@@ -1041,23 +1134,23 @@ def create_geodesic_bins(atlas, labels, distances, n_bins=5,
             bin_centers (dict): label -> np.ndarray shape (n_bins,)
                 Mean geodesic distance (mm) from global seed per bin. NaN for empty.
     """
-    distances     = np.asarray(distances, dtype=float)
+    distances = np.asarray(distances, dtype=float)
     unique_labels = np.unique(labels)
 
     # --- Step 1: Select one representative zone seed per bin per parcel ---
     # Seed = median vertex of each equal-size bucket when sorted by dist_from_seed
     zone_seeds_per_label = {}
-    labels_to_process    = []
+    labels_to_process = []
 
     for label in unique_labels:
         parcel_mask = (atlas == label) | (atlas == label + 1000)
-        region_idx  = np.where(parcel_mask)[0]
+        region_idx = np.where(parcel_mask)[0]
         if len(region_idx) == 0:
             continue
 
         # Only use finite-distance vertices (exclude medial wall) for seed selection
         region_dist = distances[region_idx]
-        valid_idx   = region_idx[np.isfinite(region_dist)]
+        valid_idx = region_idx[np.isfinite(region_dist)]
 
         if len(valid_idx) == 0:
             continue
@@ -1067,66 +1160,87 @@ def create_geodesic_bins(atlas, labels, distances, n_bins=5,
         else:
             # Sort by distance, then take the bucket midpoint vertex as seed
             sorted_valid = valid_idx[np.argsort(distances[valid_idx])]
-            bucket_size  = len(sorted_valid) // n_bins
-            zone_seeds_per_label[label] = np.array([
-                sorted_valid[k * bucket_size + bucket_size // 2]
-                for k in range(n_bins)
-            ])
+            bucket_size = len(sorted_valid) // n_bins
+            zone_seeds_per_label[label] = np.array(
+                [
+                    sorted_valid[k * bucket_size + bucket_size // 2]
+                    for k in range(n_bins)
+                ]
+            )
         labels_to_process.append(label)
 
     # --- Step 2: Assign vertices to spatially contiguous Voronoi zones ---
     zone_assignments = create_voronoi_zones(
-        atlas, labels_to_process, zone_seeds_per_label,
-        target_density=target_density, surface=surface
+        atlas,
+        labels_to_process,
+        zone_seeds_per_label,
+        target_density=target_density,
+        surface=surface,
     )
 
     # --- Step 3: Order zone IDs by mean geodesic distance → final bin indices ---
     bin_assignments = {}
-    bin_centers     = {}
+    bin_centers = {}
 
     for label in labels_to_process:
         if label not in zone_assignments:
             continue
 
         parcel_mask = (atlas == label) | (atlas == label + 1000)
-        region_idx  = np.where(parcel_mask)[0]
+        region_idx = np.where(parcel_mask)[0]
         region_dist = distances[region_idx]
-        valid_mask  = np.isfinite(region_dist)
+        valid_mask = np.isfinite(region_dist)
 
-        _, zone_ids = zone_assignments[label]   # zone_ids is aligned to region_idx
-        n_zones     = len(zone_seeds_per_label[label])
+        _, zone_ids = zone_assignments[label]  # zone_ids is aligned to region_idx
+        n_zones = len(zone_seeds_per_label[label])
 
         # Rank zones by their mean distance from global seed; closest zone → bin 0
-        zone_mean_dist = np.array([
-            np.mean(region_dist[(zone_ids == k) & valid_mask])
-            if np.any((zone_ids == k) & valid_mask) else np.inf
-            for k in range(n_zones)
-        ])
+        zone_mean_dist = np.array(
+            [
+                (
+                    np.mean(region_dist[(zone_ids == k) & valid_mask])
+                    if np.any((zone_ids == k) & valid_mask)
+                    else np.inf
+                )
+                for k in range(n_zones)
+            ]
+        )
         zone_to_bin = {z: b for b, z in enumerate(np.argsort(zone_mean_dist))}
 
         # Remap zone IDs to ordered bin indices; -1 (medial wall) stays -1
         bins = np.where(
-            zone_ids >= 0,
-            np.vectorize(lambda z: zone_to_bin.get(z, -1))(zone_ids),
-            -1
+            zone_ids >= 0, np.vectorize(lambda z: zone_to_bin.get(z, -1))(zone_ids), -1
         ).astype(int)
 
         # Bin centers = mean geodesic distance (mm) for vertices in each bin
-        centers = np.array([
-            float(np.mean(region_dist[(bins == b) & valid_mask]))
-            if np.any((bins == b) & valid_mask) else np.nan
-            for b in range(n_bins)
-        ])
+        centers = np.array(
+            [
+                (
+                    float(np.mean(region_dist[(bins == b) & valid_mask]))
+                    if np.any((bins == b) & valid_mask)
+                    else np.nan
+                )
+                for b in range(n_bins)
+            ]
+        )
 
         bin_assignments[label] = (region_idx, bins)
-        bin_centers[label]     = centers
+        bin_centers[label] = centers
 
     return bin_assignments, bin_centers
 
 
-def data_to_parcel_geodesic(data, atlas, labels, distances, n_bins=5,
-                             target_density='10k', surface='pial',
-                             mask=None, coverage_threshold=0.5):
+def data_to_parcel_geodesic(
+    data,
+    atlas,
+    labels,
+    distances,
+    n_bins=5,
+    target_density="10k",
+    surface="pial",
+    mask=None,
+    coverage_threshold=0.5,
+):
     """Convert vertex-wise data to spatially-binned parcels using geodesic zone bins.
 
     Each parcel is divided into n_bins contiguous zones ordered by geodesic distance
@@ -1159,8 +1273,12 @@ def data_to_parcel_geodesic(data, atlas, labels, distances, n_bins=5,
 
     unique_labels = np.unique(labels)
     bin_assignments, bin_centers = create_geodesic_bins(
-        atlas, unique_labels, distances,
-        n_bins=n_bins, target_density=target_density, surface=surface
+        atlas,
+        unique_labels,
+        distances,
+        n_bins=n_bins,
+        target_density=target_density,
+        surface=surface,
     )
 
     rows = []
@@ -1171,7 +1289,11 @@ def data_to_parcel_geodesic(data, atlas, labels, distances, n_bins=5,
         region_idx, bins = bin_assignments[label]
 
         # Region-level coverage gate — same logic as data_to_parcel
-        coverage = float(np.sum(mask[region_idx]) / len(region_idx)) if mask is not None else 1.0
+        coverage = (
+            float(np.sum(mask[region_idx]) / len(region_idx))
+            if mask is not None
+            else 1.0
+        )
         if coverage < coverage_threshold:
             continue
 
@@ -1187,19 +1309,27 @@ def data_to_parcel_geodesic(data, atlas, labels, distances, n_bins=5,
             if len(bin_verts) == 0:
                 continue
 
-            rows.append({
-                'label':      label,
-                'bin':        b,
-                'bin_label':  f'geodesic_{b + 1}',   # 1-indexed for readability
-                'bin_center': float(centers[b]),
-                'value':      float(np.nanmean(data[bin_verts])),
-                'coverage':   coverage,
-            })
+            rows.append(
+                {
+                    "label": label,
+                    "bin": b,
+                    "bin_label": f"geodesic_{b + 1}",  # 1-indexed for readability
+                    "bin_center": float(centers[b]),
+                    "value": float(np.nanmean(data[bin_verts])),
+                    "coverage": coverage,
+                }
+            )
 
     return pd.DataFrame(rows)
 
 
-def combine_atlases(atlas_list, atlas_names=None, atlas_labels=None, overlap_threshold=0.5, atlas_priority=None):
+def combine_atlases(
+    atlas_list,
+    atlas_names=None,
+    atlas_labels=None,
+    overlap_threshold=0.5,
+    atlas_priority=None,
+):
     """Combine multiple atlases into a single atlas, handling overlaps based on priority.
 
     In overlapping areas, the atlas with higher priority takes precedence. Non-overlapping
@@ -1225,7 +1355,7 @@ def combine_atlases(atlas_list, atlas_names=None, atlas_labels=None, overlap_thr
     """
     # Input validation
     if atlas_names is None:
-        atlas_names = [f'atlas_{i}' for i in range(len(atlas_list))]
+        atlas_names = [f"atlas_{i}" for i in range(len(atlas_list))]
 
     if len(atlas_list) != len(atlas_names):
         raise ValueError("Number of atlases must match number of atlas names")
@@ -1237,7 +1367,9 @@ def combine_atlases(atlas_list, atlas_names=None, atlas_labels=None, overlap_thr
     if atlas_priority is not None:
         missing_atlases = set(atlas_priority) - set(atlas_names)
         if missing_atlases:
-            raise ValueError(f"Priority list contains unknown atlases: {missing_atlases}")
+            raise ValueError(
+                f"Priority list contains unknown atlases: {missing_atlases}"
+            )
         priority_map = {name: idx for idx, name in enumerate(atlas_priority)}
     else:
         priority_map = {name: idx for idx, name in enumerate(atlas_names)}
@@ -1256,11 +1388,12 @@ def combine_atlases(atlas_list, atlas_names=None, atlas_labels=None, overlap_thr
     assigned_voxels = np.zeros_like(combined_atlas, dtype=bool)
 
     # Process regions in priority order
-    for region_label, (atlas_name, label) in sorted(regions.items(),
-                                                   key=lambda x: priority_map.get(x[1][0], float('inf'))):
+    for region_label, (atlas_name, label) in sorted(
+        regions.items(), key=lambda x: priority_map.get(x[1][0], float("inf"))
+    ):
         # Get region mask
         atlas_idx = atlas_names.index(atlas_name)
-        region_mask = (atlas_list[atlas_idx] == label)
+        region_mask = atlas_list[atlas_idx] == label
 
         # Only assign label to voxels that haven't been assigned yet
         unassigned_mask = ~assigned_voxels & region_mask
@@ -1268,12 +1401,18 @@ def combine_atlases(atlas_list, atlas_names=None, atlas_labels=None, overlap_thr
             combined_atlas[unassigned_mask] = next_label
 
             # Add to parcel info
-            parcel_info.append({
-                'Parcel Index': next_label,
-                'Area Name': region_label,
-                'Aggregate Label': atlas_name,
-                'Overlapping Regions': ', '.join(overlaps[region_label]) if overlaps[region_label] else 'None'
-            })
+            parcel_info.append(
+                {
+                    "Parcel Index": next_label,
+                    "Area Name": region_label,
+                    "Aggregate Label": atlas_name,
+                    "Overlapping Regions": (
+                        ", ".join(overlaps[region_label])
+                        if overlaps[region_label]
+                        else "None"
+                    ),
+                }
+            )
 
             # Mark these voxels as assigned
             assigned_voxels[unassigned_mask] = True
@@ -1281,6 +1420,7 @@ def combine_atlases(atlas_list, atlas_names=None, atlas_labels=None, overlap_thr
             next_label += 1
 
     return combined_atlas, pd.DataFrame(parcel_info)
+
 
 def get_atlas_difference_regions(atlas_list, atlas_names=None, atlas_labels=None):
     """Get a dictionary of regions unique to each atlas.
@@ -1296,9 +1436,7 @@ def get_atlas_difference_regions(atlas_list, atlas_names=None, atlas_labels=None
             - unique_regions: dict mapping atlas names to lists of their unique region labels
             - parcel_info: pandas.DataFrame with parcel information
     """
-    combined_atlas, parcel_info = combine_atlases(
-        atlas_list, atlas_names, atlas_labels
-    )
+    combined_atlas, parcel_info = combine_atlases(atlas_list, atlas_names, atlas_labels)
 
     # Create dictionary of unique regions per atlas
     unique_regions = {name: [] for name in atlas_names}
@@ -1312,11 +1450,13 @@ def get_atlas_difference_regions(atlas_list, atlas_names=None, atlas_labels=None
         # For each unique label in this atlas
         for label in unique_labels:
             # Create mask for this region
-            region_mask = (atlas == label)
+            region_mask = atlas == label
 
             # Get overlapping regions in combined atlas
             overlapping_regions = combined_atlas[region_mask]
-            overlapping_labels = np.unique(overlapping_regions[overlapping_regions != 0])
+            overlapping_labels = np.unique(
+                overlapping_regions[overlapping_regions != 0]
+            )
 
             # If this region is labeled with this atlas's number in the combined atlas
             if len(overlapping_labels) == 1 and overlapping_labels[0] == atlas_idx + 1:

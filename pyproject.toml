@@ -29,6 +29,9 @@ ignore = [
 "tests/*" = ["F401", "F811"]
 "*/__init__.py" = ["F401", "F811"]
 
+[tool.isort]
+profile = "black"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]

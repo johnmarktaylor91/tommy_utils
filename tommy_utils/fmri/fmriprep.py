@@ -7,14 +7,16 @@ flexible confound selection.
 Thanks to Sam Nastase for the original code.
 """
 
-import os
 import json
+import os
+
 import pandas as pd
 from natsort import natsorted
 
 
-def extract_compcor(confounds_df, confounds_meta, n_comps=5, method='tCompCor',
-                   tissue=None):
+def extract_compcor(
+    confounds_df, confounds_meta, n_comps=5, method="tCompCor", tissue=None
+):
     """Extract CompCor components from fMRIPrep confounds.
 
     Parameters
@@ -46,43 +48,47 @@ def extract_compcor(confounds_df, confounds_meta, n_comps=5, method='tCompCor',
     if n_comps <= 0:
         raise ValueError("n_comps must be greater than 0")
 
-    if method not in ['aCompCor', 'tCompCor']:
+    if method not in ["aCompCor", "tCompCor"]:
         raise ValueError("method must be 'aCompCor' or 'tCompCor'")
 
-    if method == 'aCompCor' and tissue not in ['combined', 'CSF', 'WM']:
+    if method == "aCompCor" and tissue not in ["combined", "CSF", "WM"]:
         raise ValueError(
             "Must specify a tissue type (combined, CSF, or WM) for aCompCor"
         )
 
     # Warn if tissue specified for tCompCor
-    if method == 'tCompCor' and tissue:
-        print(f"Warning: tCompCor is not restricted to a tissue mask - "
-              f"ignoring tissue specification ({tissue})")
+    if method == "tCompCor" and tissue:
+        print(
+            f"Warning: tCompCor is not restricted to a tissue mask - "
+            f"ignoring tissue specification ({tissue})"
+        )
         tissue = None
 
     # Get CompCor metadata for relevant method
     compcor_meta = {
-        c: confounds_meta[c] for c in confounds_meta
-        if confounds_meta[c]['Method'] == method
-        and confounds_meta[c]['Retained']
+        c: confounds_meta[c]
+        for c in confounds_meta
+        if confounds_meta[c]["Method"] == method and confounds_meta[c]["Retained"]
     }
 
     # If aCompCor, filter metadata for tissue mask
-    if method == 'aCompCor':
+    if method == "aCompCor":
         compcor_meta = {
-            c: compcor_meta[c] for c in compcor_meta
-            if compcor_meta[c]['Mask'] == tissue
+            c: compcor_meta[c]
+            for c in compcor_meta
+            if compcor_meta[c]["Mask"] == tissue
         }
 
     # Make sure metadata components are sorted properly by singular value
     comp_sorted = natsorted(compcor_meta)
     for i, comp in enumerate(comp_sorted[:-1]):
         comp_next = comp_sorted[i + 1]
-        if not (compcor_meta[comp]['SingularValue'] >
-                compcor_meta[comp_next]['SingularValue']):
+        if not (
+            compcor_meta[comp]["SingularValue"]
+            > compcor_meta[comp_next]["SingularValue"]
+        ):
             raise ValueError(
-                f"Components not sorted by singular value: "
-                f"{comp} vs {comp_next}"
+                f"Components not sorted by singular value: " f"{comp} vs {comp_next}"
             )
 
     # Get top n components
@@ -92,15 +98,17 @@ def extract_compcor(confounds_df, confounds_meta, n_comps=5, method='tCompCor',
             comp_selector = comp_sorted[:n_comps]
         else:
             comp_selector = comp_sorted
-            print(f"Warning: Only {len(comp_sorted)} {method} "
-                  f"components available ({n_comps} requested)")
+            print(
+                f"Warning: Only {len(comp_sorted)} {method} "
+                f"components available ({n_comps} requested)"
+            )
 
     # Or get components necessary to capture n proportion of variance
     else:
         comp_selector = []
         for comp in comp_sorted:
             comp_selector.append(comp)
-            if compcor_meta[comp]['CumulativeVarianceExplained'] > n_comps:
+            if compcor_meta[comp]["CumulativeVarianceExplained"] > n_comps:
                 break
 
     # Ensure at least one component was selected
@@ -163,10 +171,10 @@ def load_confounds(confounds_fn):
         Confounds metadata from JSON sidecar
     """
     # Load the confounds TSV file
-    confounds_df = pd.read_csv(confounds_fn, sep='\t')
+    confounds_df = pd.read_csv(confounds_fn, sep="\t")
 
     # Load the JSON sidecar metadata
-    json_fn = os.path.splitext(confounds_fn)[0] + '.json'
+    json_fn = os.path.splitext(confounds_fn)[0] + ".json"
     with open(json_fn) as f:
         confounds_meta = json.load(f)
 
@@ -203,13 +211,13 @@ def extract_confounds(confounds_df, confounds_meta, model_spec):
     >>> confounds = extract_confounds(confounds_df, confounds_meta, model_spec)
     """
     # Identify confound groups (variable number of columns)
-    groups = set(model_spec['confounds']).intersection(
-        ['cosine', 'motion_outlier']
-    )
+    groups = set(model_spec["confounds"]).intersection(["cosine", "motion_outlier"])
 
     # Grab the requested individual confounds
-    individual_confounds = [c for c in model_spec['confounds'] if c not in groups]
-    confounds = confounds_df[individual_confounds] if individual_confounds else pd.DataFrame()
+    individual_confounds = [c for c in model_spec["confounds"] if c not in groups]
+    confounds = (
+        confounds_df[individual_confounds] if individual_confounds else pd.DataFrame()
+    )
 
     # Grab confound groups if present
     if groups:
@@ -220,7 +228,7 @@ def extract_confounds(confounds_df, confounds_meta, model_spec):
             confounds = confounds_group
 
     # Get aCompCor / tCompCor confounds if requested
-    compcors = set(model_spec).intersection(['aCompCor', 'tCompCor'])
+    compcors = set(model_spec).intersection(["aCompCor", "tCompCor"])
     if compcors:
         for compcor in compcors:
             # Ensure compcor params is a list of dicts
@@ -230,10 +238,7 @@ def extract_confounds(confounds_df, confounds_meta, model_spec):
 
             for compcor_kws in compcor_params:
                 confounds_compcor = extract_compcor(
-                    confounds_df,
-                    confounds_meta,
-                    method=compcor,
-                    **compcor_kws
+                    confounds_df, confounds_meta, method=compcor, **compcor_kws
                 )
 
                 if not confounds.empty:

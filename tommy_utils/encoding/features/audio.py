@@ -8,6 +8,7 @@ This module provides functions for extracting audio features:
 """
 
 import os
+
 import numpy as np
 import torch
 import torchaudio
@@ -76,7 +77,7 @@ def create_spectral_features(audio, sr, n_fft=2048, hop_length=512, n_mels=128):
     melspec = mel_spectrogram(audio).squeeze()  # -> (n_mels, n_frames)
 
     # Create evenly-spaced time points for spectrogram frames
-    times = np.linspace(0, audio.shape[-1]/sr, melspec.shape[-1])
+    times = np.linspace(0, audio.shape[-1] / sr, melspec.shape[-1])
 
     # Transpose to (n_frames, n_mels)
     return times, melspec.T
@@ -100,13 +101,16 @@ def load_audio_model(model_name, cache_dir=None):
         Pretrained model
     """
     if cache_dir:
-        os.environ['TRANSFORMERS_CACHE'] = cache_dir
+        os.environ["TRANSFORMERS_CACHE"] = cache_dir
 
-    from transformers import AutoProcessor, AutoModel
+    from transformers import AutoModel, AutoProcessor
+
     from ...config import AUDIO_MODELS_DICT
 
     if model_name not in AUDIO_MODELS_DICT:
-        raise ValueError(f'Model {model_name} not supported. Available: {list(AUDIO_MODELS_DICT.keys())}')
+        raise ValueError(
+            f"Model {model_name} not supported. Available: {list(AUDIO_MODELS_DICT.keys())}"
+        )
 
     model_path = AUDIO_MODELS_DICT[model_name]
     processor = AutoProcessor.from_pretrained(model_path)
@@ -162,7 +166,9 @@ def create_audio_features(
 
     device = get_device(device)
 
-    assert temporal_subsample <= window_size, 'Temporal subsample must be less than or equal to window size'
+    assert (
+        temporal_subsample <= window_size
+    ), "Temporal subsample must be less than or equal to window size"
 
     # Load model
     processor, model = load_audio_model(model_name, cache_dir)
@@ -186,16 +192,20 @@ def create_audio_features(
     features = []
 
     # Process each time window with sliding window approach
-    for idx in trange(len(times), desc=f'Extracting {model_name} features'):
+    for idx in trange(len(times), desc=f"Extracting {model_name} features"):
         current_time = times[idx]
 
         # Calculate temporal window: [current_time - window_size, current_time]
         # This provides window_size seconds of backward-looking context
         window_start_time = max(0, current_time - window_size)
-        window_end_time = max(current_time, temporal_subsample)  # Ensure non-zero end time
+        window_end_time = max(
+            current_time, temporal_subsample
+        )  # Ensure non-zero end time
 
         # Extract audio samples in the temporal window (decoder handles resampling)
-        audio_samples = audio.get_samples_played_in_range(window_start_time, window_end_time)
+        audio_samples = audio.get_samples_played_in_range(
+            window_start_time, window_end_time
+        )
 
         # Verify resampling worked correctly
         if idx == 0:  # Check on first iteration
@@ -210,10 +220,16 @@ def create_audio_features(
         # Pad with zeros at the beginning if we don't have enough samples for a full window
         if waveform.shape[-1] < window_samples:
             pad_size = window_samples - waveform.shape[-1]
-            waveform = torch.nn.functional.pad(waveform, (pad_size, 0), mode='constant', value=0)
+            waveform = torch.nn.functional.pad(
+                waveform, (pad_size, 0), mode="constant", value=0
+            )
 
-        inputs = processor(waveform.numpy(), sampling_rate=target_sr,
-                          return_tensors='pt', return_attention_mask=True)
+        inputs = processor(
+            waveform.numpy(),
+            sampling_rate=target_sr,
+            return_tensors="pt",
+            return_attention_mask=True,
+        )
         inputs = {k: v.to(device) for k, v in inputs.items()}
 
         with torch.no_grad():
@@ -223,9 +239,11 @@ def create_audio_features(
             if pool:
                 # Mean pool over time
                 attention_mask = model._get_feature_vector_attention_mask(
-                    embeds.shape[1], inputs['attention_mask']
+                    embeds.shape[1], inputs["attention_mask"]
                 )
-                embeds = (embeds * attention_mask.unsqueeze(-1)).sum(1) / attention_mask.sum(1, keepdim=True)
+                embeds = (embeds * attention_mask.unsqueeze(-1)).sum(
+                    1
+                ) / attention_mask.sum(1, keepdim=True)
                 embeds = embeds.squeeze(0)  # Remove batch dim
             else:
                 embeds = embeds.squeeze(0)  # Just remove batch dim

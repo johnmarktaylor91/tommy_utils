@@ -1,18 +1,22 @@
-import numpy as np
 from typing import List, Optional, Tuple
+
+import numpy as np
 
 ##########################################################
 ###### Function to generate matched encoding arrays ######
 ##########################################################
 
-def unify_arrays(string_lists: List[List[str]],
-                 array_lists: List[List[np.ndarray]],
-                 check_axis: Optional[int] = None,
-                 debug: bool = False,
-                 list_names: Optional[List[str]] = None,
-                 fill_method: str = "zeros",
-                 noise_scale: float = 1e-3,
-                 random_state: Optional[int] = 42) -> Tuple[List[str], List[List[np.ndarray]]]:
+
+def unify_arrays(
+    string_lists: List[List[str]],
+    array_lists: List[List[np.ndarray]],
+    check_axis: Optional[int] = None,
+    debug: bool = False,
+    list_names: Optional[List[str]] = None,
+    fill_method: str = "zeros",
+    noise_scale: float = 1e-3,
+    random_state: Optional[int] = 42,
+) -> Tuple[List[str], List[List[np.ndarray]]]:
     """
     Creates unified arrays with consistent ordering, filling in missing arrays.
 
@@ -55,9 +59,16 @@ def unify_arrays(string_lists: List[List[str]],
 
     # Step 3: Create a consistent set of arrays for each list
     result = create_unified_arrays(
-        string_lists, array_lists, unified_layers, sizes,
-        check_axis, debug, list_names,
-        fill_method=fill_method, noise_scale=noise_scale, random_state=random_state,
+        string_lists,
+        array_lists,
+        unified_layers,
+        sizes,
+        check_axis,
+        debug,
+        list_names,
+        fill_method=fill_method,
+        noise_scale=noise_scale,
+        random_state=random_state,
     )
 
     # Step 4: Verify that non-substituted arrays match their original shapes
@@ -71,9 +82,11 @@ def get_unified_layers(string_lists: List[List[str]]) -> List[str]:
     return sorted(set().union(*string_lists))
 
 
-def get_layer_sizes(string_lists: List[List[str]],
-                    array_lists: List[List[np.ndarray]],
-                    unified_layers: List[str]) -> dict:
+def get_layer_sizes(
+    string_lists: List[List[str]],
+    array_lists: List[List[np.ndarray]],
+    unified_layers: List[str],
+) -> dict:
     """Returns a dictionary mapping layer names to their reference shapes."""
     sizes = {}
     for layers, arrays in zip(string_lists, array_lists):
@@ -83,16 +96,18 @@ def get_layer_sizes(string_lists: List[List[str]],
     return sizes
 
 
-def create_unified_arrays(string_lists: List[List[str]],
-                          array_lists: List[List[np.ndarray]],
-                          unified_layers: List[str],
-                          sizes: dict,
-                          check_axis: Optional[int],
-                          debug: bool,
-                          list_names: List[str],
-                          fill_method: str = "zeros",
-                          noise_scale: float = 1e-3,
-                          random_state: Optional[int] = 42) -> List[List[np.ndarray]]:
+def create_unified_arrays(
+    string_lists: List[List[str]],
+    array_lists: List[List[np.ndarray]],
+    unified_layers: List[str],
+    sizes: dict,
+    check_axis: Optional[int],
+    debug: bool,
+    list_names: List[str],
+    fill_method: str = "zeros",
+    noise_scale: float = 1e-3,
+    random_state: Optional[int] = 42,
+) -> List[List[np.ndarray]]:
     """Creates unified arrays for each list, filling in missing layers."""
     rng = np.random.default_rng(random_state)
 
@@ -110,7 +125,10 @@ def create_unified_arrays(string_lists: List[List[str]],
             if layer in current_arrays:
                 arr = current_arrays[layer]
                 # Check size consistency along the specified axis
-                if check_axis is not None and arr.shape[check_axis] != sizes[layer][check_axis]:
+                if (
+                    check_axis is not None
+                    and arr.shape[check_axis] != sizes[layer][check_axis]
+                ):
                     raise ValueError(f"Size mismatch at axis {check_axis} for {layer}")
                 new_arrays.append(arr)
                 if debug:
@@ -127,32 +145,47 @@ def create_unified_arrays(string_lists: List[List[str]],
                         for sl, al in zip(string_lists, array_lists)
                         if layer in sl
                     ]
-                    layer_std = float(np.std(np.concatenate(valid_arrays, axis=0))) * noise_scale
+                    layer_std = (
+                        float(np.std(np.concatenate(valid_arrays, axis=0)))
+                        * noise_scale
+                    )
                     if layer_std == 0.0:
                         fill_array = np.zeros(fill_shape)
                     else:
-                        fill_array = rng.normal(loc=0.0, scale=layer_std, size=fill_shape)
+                        fill_array = rng.normal(
+                            loc=0.0, scale=layer_std, size=fill_shape
+                        )
                     new_arrays.append(fill_array)
                     if debug:
-                        print(f"  Added noise-filled array for {layer}: shape {fill_array.shape} (std={layer_std:.2e})")
+                        print(
+                            f"  Added noise-filled array for {layer}: shape {fill_array.shape} (std={layer_std:.2e})"
+                        )
                 else:
                     fill_array = np.zeros(fill_shape)
                     new_arrays.append(fill_array)
                     if debug:
-                        print(f"  Added zero-filled array for {layer}: shape {fill_array.shape}")
+                        print(
+                            f"  Added zero-filled array for {layer}: shape {fill_array.shape}"
+                        )
 
         result.append(new_arrays)
     return result
 
 
-def verify_non_substituted_arrays(string_lists: List[List[str]],
-                                  array_lists: List[List[np.ndarray]],
-                                  result: List[List[np.ndarray]],
-                                  unified_layers: List[str]):
+def verify_non_substituted_arrays(
+    string_lists: List[List[str]],
+    array_lists: List[List[np.ndarray]],
+    result: List[List[np.ndarray]],
+    unified_layers: List[str],
+):
     """Verifies that non-substituted arrays match their original shapes."""
-    for original_layers, original_arrays, result_arrays in zip(string_lists, array_lists, result):
+    for original_layers, original_arrays, result_arrays in zip(
+        string_lists, array_lists, result
+    ):
         for layer, original_arr in zip(original_layers, original_arrays):
             # Find the corresponding array in the result
             result_arr = result_arrays[unified_layers.index(layer)]
             if not np.array_equal(original_arr, result_arr):
-                raise ValueError(f"Non-substituted array for {layer} does not match the original array.")
+                raise ValueError(
+                    f"Non-substituted array for {layer} does not match the original array."
+                )

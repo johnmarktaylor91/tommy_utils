@@ -10,13 +10,13 @@ This module provides functions for extracting vision features from images/video:
 
 import numpy as np
 import torch
-import torchvision
 import torchlens as tl
+import torchvision
 from torchvision import transforms
 from tqdm import trange
 
-from ...config.models import VISION_MODELS_DICT, PYMOTEN_DEFAULT_PARAMS
-from ..utils.helpers import get_device, chunk_video_clips
+from ...config.models import PYMOTEN_DEFAULT_PARAMS, VISION_MODELS_DICT
+from ..utils.helpers import chunk_video_clips, get_device
 
 
 def load_torchvision_model(model_name):
@@ -59,13 +59,15 @@ def get_layer_tensors(model_output, flatten=True):
 
 def _get_standard_transform():
     """Get standard ImageNet preprocessing transform."""
-    return transforms.Compose([
-        transforms.ToPILImage(),
-        transforms.Resize(256),
-        transforms.CenterCrop(224),
-        transforms.ToTensor(),
-        transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
-    ])
+    return transforms.Compose(
+        [
+            transforms.ToPILImage(),
+            transforms.Resize(256),
+            transforms.CenterCrop(224),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+        ]
+    )
 
 
 def _extract_layer_features(model, batch, model_layers, transform, device):
@@ -92,26 +94,32 @@ def _get_x3d_transform(num_frames, side_size, crop_size):
     transform : ApplyTransformToKey
         Transform that expects dictionary with 'video' key
     """
+    from pytorchvideo.transforms import (
+        ApplyTransformToKey,
+        ShortSideScale,
+        UniformTemporalSubsample,
+    )
     from torchvision.transforms import Compose, Lambda
     from torchvision.transforms._transforms_video import CenterCropVideo, NormalizeVideo
-    from pytorchvideo.transforms import ApplyTransformToKey, ShortSideScale, UniformTemporalSubsample
 
     mean = [0.45, 0.45, 0.45]
     std = [0.225, 0.225, 0.225]
 
     return ApplyTransformToKey(
         key="video",
-        transform=Compose([
-            UniformTemporalSubsample(num_frames),
-            Lambda(lambda x: x / 255.0),
-            NormalizeVideo(mean, std),
-            ShortSideScale(size=side_size),
-            CenterCropVideo(crop_size=(crop_size, crop_size))
-        ]),
+        transform=Compose(
+            [
+                UniformTemporalSubsample(num_frames),
+                Lambda(lambda x: x / 255.0),
+                NormalizeVideo(mean, std),
+                ShortSideScale(size=side_size),
+                CenterCropVideo(crop_size=(crop_size, crop_size)),
+            ]
+        ),
     )
 
 
-def _reduce_temporal_features(tensor, reduction='last'):
+def _reduce_temporal_features(tensor, reduction="last"):
     """Reduce temporal dimension of video features.
 
     Parameters
@@ -130,20 +138,22 @@ def _reduce_temporal_features(tensor, reduction='last'):
     torch.Tensor
         Reduced tensor with shape [B, C] for 'mean' or [B, C, H, W] for frame selection
     """
-    if reduction == 'mean':
+    if reduction == "mean":
         # Global average pooling: [B, C, T, H, W] -> [B, C]
         return tensor.mean(dim=[2, 3, 4])
-    elif reduction == 'last':
+    elif reduction == "last":
         # Last frame: [B, C, T, H, W] -> [B, C, H, W]
         return tensor[:, :, -1, :, :]
-    elif reduction == 'first':
+    elif reduction == "first":
         # First frame: [B, C, T, H, W] -> [B, C, H, W]
         return tensor[:, :, 0, :, :]
     elif isinstance(reduction, int):
         # Specific frame index
         return tensor[:, :, reduction, :, :]
     else:
-        raise ValueError(f"Invalid reduction: {reduction}. Must be 'mean', 'last', 'first', or int.")
+        raise ValueError(
+            f"Invalid reduction: {reduction}. Must be 'mean', 'last', 'first', or int."
+        )
 
 
 def extract_image_features(images, model_name, batch_size=8, verbose=True, device=None):
@@ -178,25 +188,35 @@ def extract_image_features(images, model_name, batch_size=8, verbose=True, devic
 
     video_fps = int(images.metadata.average_fps)
     n_frames = len(images)
-    times = np.arange(0, n_frames / video_fps, 1/video_fps)
+    times = np.arange(0, n_frames / video_fps, 1 / video_fps)
 
     if verbose:
-        print(f'Using device: {device}')
+        print(f"Using device: {device}")
 
     vision_features = []
     for i, batch in enumerate(chunk_video_clips(images, batch_size=batch_size)):
         if verbose:
-            print(f'Processing batch {i+1}/{n_frames // batch_size}')
-        vision_features.append(_extract_layer_features(model, batch, model_layers, transform, device))
+            print(f"Processing batch {i+1}/{n_frames // batch_size}")
+        vision_features.append(
+            _extract_layer_features(model, batch, model_layers, transform, device)
+        )
 
     vision_features = [np.vstack(item) for item in zip(*vision_features)]
     if verbose:
-        print(f'Image feature space has {len(vision_features)} layers')
+        print(f"Image feature space has {len(vision_features)} layers")
 
     return times, vision_features
 
 
-def extract_video_features(images, model_name, window_size=2.0, temporal_subsample=None, verbose=True, device=None, **kwargs):
+def extract_video_features(
+    images,
+    model_name,
+    window_size=2.0,
+    temporal_subsample=None,
+    verbose=True,
+    device=None,
+    **kwargs,
+):
     """Extract temporal video features with context (X3D).
 
     Parameters
@@ -261,13 +281,13 @@ def extract_video_features(images, model_name, window_size=2.0, temporal_subsamp
 
     # Get model configuration
     model_config = VISION_MODELS_DICT[model_name]
-    num_frames = model_config['num_frames']
-    side_size = model_config['side_size']
-    crop_size = model_config['crop_size']
-    model_layers = model_config['layers']
-    sampling_rate = kwargs.get('sampling_rate', model_config['sampling_rate'])
-    temporal_reduction = kwargs.get('temporal_reduction', 'last')
-    flatten = kwargs.get('flatten', True)
+    num_frames = model_config["num_frames"]
+    side_size = model_config["side_size"]
+    crop_size = model_config["crop_size"]
+    model_layers = model_config["layers"]
+    sampling_rate = kwargs.get("sampling_rate", model_config["sampling_rate"])
+    temporal_reduction = kwargs.get("temporal_reduction", "last")
+    flatten = kwargs.get("flatten", True)
 
     # Get video metadata
     metadata = images.metadata
@@ -284,26 +304,34 @@ def extract_video_features(images, model_name, window_size=2.0, temporal_subsamp
         times = np.arange(n_frames) / video_fps
     else:
         # Extract at temporal_subsample intervals
-        assert temporal_subsample <= window_size, 'Temporal subsample must be less than or equal to window size'
+        assert (
+            temporal_subsample <= window_size
+        ), "Temporal subsample must be less than or equal to window size"
         times = np.arange(0, total_duration, temporal_subsample)
 
     if verbose:
-        print(f'Using device: {device}')
-        print(f'Video model: {model_name}')
-        print(f'  Frames per clip: {num_frames}')
-        print(f'  Sampling rate: {sampling_rate} ({video_fps/sampling_rate:.1f} fps effective)')
-        print(f'  Window size: {window_size}s (temporal context)')
+        print(f"Using device: {device}")
+        print(f"Video model: {model_name}")
+        print(f"  Frames per clip: {num_frames}")
+        print(
+            f"  Sampling rate: {sampling_rate} ({video_fps/sampling_rate:.1f} fps effective)"
+        )
+        print(f"  Window size: {window_size}s (temporal context)")
         if temporal_subsample is None:
-            print(f'  Extracting features for every frame ({video_fps:.1f} fps)')
+            print(f"  Extracting features for every frame ({video_fps:.1f} fps)")
         else:
-            print(f'  Temporal subsample: {temporal_subsample}s (extraction interval)')
-            overlap_pct = max(0, (window_size - temporal_subsample) / window_size * 100) if window_size > 0 else 0
-            print(f'  Window overlap: {overlap_pct:.1f}%')
-        print(f'  Processing {len(times)} timepoints from 0 to {total_duration:.2f}s')
-        print(f'  Temporal reduction: {temporal_reduction}')
+            print(f"  Temporal subsample: {temporal_subsample}s (extraction interval)")
+            overlap_pct = (
+                max(0, (window_size - temporal_subsample) / window_size * 100)
+                if window_size > 0
+                else 0
+            )
+            print(f"  Window overlap: {overlap_pct:.1f}%")
+        print(f"  Processing {len(times)} timepoints from 0 to {total_duration:.2f}s")
+        print(f"  Temporal reduction: {temporal_reduction}")
 
     # Load model
-    model = torch.hub.load('facebookresearch/pytorchvideo', model_name, pretrained=True)
+    model = torch.hub.load("facebookresearch/pytorchvideo", model_name, pretrained=True)
     model = model.to(device)
     model.eval()
 
@@ -314,7 +342,13 @@ def extract_video_features(images, model_name, window_size=2.0, temporal_subsamp
     all_layer_features = [[] for _ in model_layers]
 
     # Use trange for progress bar if verbose, otherwise regular range
-    iterator = trange(len(times), desc=f'Extracting {model_name} features', disable=not verbose) if verbose else range(len(times))
+    iterator = (
+        trange(
+            len(times), desc=f"Extracting {model_name} features", disable=not verbose
+        )
+        if verbose
+        else range(len(times))
+    )
 
     for idx in iterator:
         current_time = times[idx]
@@ -325,7 +359,9 @@ def extract_video_features(images, model_name, window_size=2.0, temporal_subsamp
         if temporal_subsample is None:
             window_end_time = current_time + (1 / video_fps)  # Include current frame
         else:
-            window_end_time = max(current_time, temporal_subsample)  # Ensure non-zero end time
+            window_end_time = max(
+                current_time, temporal_subsample
+            )  # Ensure non-zero end time
 
         # Extract frames in the temporal window using time-based method
         frames = images.get_frames_played_in_range(window_start_time, window_end_time)
@@ -339,7 +375,7 @@ def extract_video_features(images, model_name, window_size=2.0, temporal_subsamp
             # Pad temporal dimension: (left, right) for last dim, then work backwards
             # video_tensor is [C, T, H, W], so pad T (dim 1) requires padding format for last 2 dims first
             video_tensor = torch.nn.functional.pad(
-                video_tensor, (0, 0, 0, 0, pad_size, 0), mode='constant', value=0
+                video_tensor, (0, 0, 0, 0, pad_size, 0), mode="constant", value=0
             )
 
         # Create dictionary format expected by ApplyTransformToKey
@@ -352,9 +388,7 @@ def extract_video_features(images, model_name, window_size=2.0, temporal_subsamp
         # Extract features from all layers
         with torch.no_grad():
             model_output = tl.log_forward_pass(
-                model,
-                inputs,
-                layers_to_save=model_layers
+                model, inputs, layers_to_save=model_layers
             )
 
         # Process each layer's activations
@@ -368,7 +402,7 @@ def extract_video_features(images, model_name, window_size=2.0, temporal_subsamp
             # Optionally flatten spatial dimensions
             if flatten and reduced.ndim > 2:
                 reduced = torch.flatten(reduced, 1, -1)
-            
+
             # Store features
             all_layer_features[layer_idx].append(reduced.cpu().numpy())
 
@@ -376,14 +410,23 @@ def extract_video_features(images, model_name, window_size=2.0, temporal_subsamp
     vision_features = [np.vstack(layer_feats) for layer_feats in all_layer_features]
 
     if verbose:
-        print(f'\nExtracted features from {len(model_layers)} layers:')
+        print(f"\nExtracted features from {len(model_layers)} layers:")
         for i, (layer_name, feats) in enumerate(zip(model_layers, vision_features)):
-            print(f'  Layer {i+1} ({layer_name}): {feats.shape}')
+            print(f"  Layer {i+1} ({layer_name}): {feats.shape}")
 
     return times, vision_features
 
 
-def create_vision_features(images, model_name, batch_size=8, verbose=True, device=None, window_size=2.0, temporal_subsample=None, **kwargs):
+def create_vision_features(
+    images,
+    model_name,
+    batch_size=8,
+    verbose=True,
+    device=None,
+    window_size=2.0,
+    temporal_subsample=None,
+    **kwargs,
+):
     """Extract vision features from video frames.
 
     Dispatcher function that routes to specialized extraction functions based on model type.
@@ -442,11 +485,22 @@ def create_vision_features(images, model_name, batch_size=8, verbose=True, devic
     >>> times, features = create_vision_features(decoder, 'x3d_s', window_size=1.0)
     """
     # Route to specialized function based on model type
-    if model_name.startswith('x3d'):
-        return extract_video_features(images, model_name, window_size=window_size, temporal_subsample=temporal_subsample, verbose=verbose, device=device, **kwargs)
-    elif model_name == 'clip':
+    if model_name.startswith("x3d"):
+        return extract_video_features(
+            images,
+            model_name,
+            window_size=window_size,
+            temporal_subsample=temporal_subsample,
+            verbose=verbose,
+            device=device,
+            **kwargs,
+        )
+    elif model_name == "clip":
         from .multimodal import create_multimodal_features
-        return create_multimodal_features(model_name, video=images, batch_size=batch_size, device=device)
+
+        return create_multimodal_features(
+            model_name, video=images, batch_size=batch_size, device=device
+        )
     else:
         return extract_image_features(images, model_name, batch_size, verbose, device)
 
@@ -539,13 +593,15 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
     params.update(kwargs)
 
     # Extract processing-specific params (not passed to pyramid)
-    target_size = params.pop('target_size', None)
-    downsample_factor = params.pop('downsample_factor', None)
+    target_size = params.pop("target_size", None)
+    downsample_factor = params.pop("downsample_factor", None)
 
     # target_size takes precedence over downsample_factor
     if target_size is not None and downsample_factor is not None:
         if verbose:
-            print(f'Warning: Both target_size and downsample_factor specified. Using target_size.')
+            print(
+                f"Warning: Both target_size and downsample_factor specified. Using target_size."
+            )
         downsample_factor = None
 
     # Get video metadata
@@ -553,7 +609,7 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
     n_frames = images.metadata.num_frames
 
     if verbose:
-        print(f'Extracting motion energy from {n_frames} frames at {video_fps} fps')
+        print(f"Extracting motion energy from {n_frames} frames at {video_fps} fps")
 
     # Get video dimensions (torchcodec returns [C, H, W])
     first_frame = images[0].numpy()
@@ -568,30 +624,32 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
         # Use explicit target size
         vdim, hdim = target_size
         if verbose:
-            print(f'Resizing from {original_size} to ({vdim}, {hdim}) (explicit target_size)')
+            print(
+                f"Resizing from {original_size} to ({vdim}, {hdim}) (explicit target_size)"
+            )
     elif downsample_factor:
         # Use downsample factor
         vdim = vdim // downsample_factor
         hdim = hdim // downsample_factor
         if verbose:
-            print(f'Downsampling from {original_size} to ({vdim}, {hdim}) '
-                  f'(factor: {downsample_factor})')
+            print(
+                f"Downsampling from {original_size} to ({vdim}, {hdim}) "
+                f"(factor: {downsample_factor})"
+            )
 
     # Create motion energy pyramid
     pyramid = MotionEnergyPyramid(
-        stimulus_vhsize=(vdim, hdim),
-        stimulus_fps=int(video_fps),
-        **params
+        stimulus_vhsize=(vdim, hdim), stimulus_fps=int(video_fps), **params
     )
 
     if verbose:
-        print(f'Created pyramid: {pyramid}')
+        print(f"Created pyramid: {pyramid}")
 
     # Process video (with or without batching)
     if batch_size is None or batch_size >= n_frames:
         # Process all frames at once
         if verbose:
-            print('Loading all frames...')
+            print("Loading all frames...")
 
         # Load all frames from decoder
         frames = images[:n_frames].numpy()
@@ -602,12 +660,14 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
 
         # imagearray2luminance expects uint8 array with shape (nimages, vdim, hdim, color)
         # Resize if target_size or downsample_factor was specified
-        resize_target = (vdim, hdim) if (target_size is not None or downsample_factor) else None
+        resize_target = (
+            (vdim, hdim) if (target_size is not None or downsample_factor) else None
+        )
         luminance = moten.io.imagearray2luminance(frames, size=resize_target)
 
         if verbose:
-            print(f'Luminance shape: {luminance.shape}')
-            print('Computing motion energy features...')
+            print(f"Luminance shape: {luminance.shape}")
+            print("Computing motion energy features...")
 
         # Extract motion energy features
         motion_features = pyramid.project_stimulus(luminance)
@@ -616,15 +676,15 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
         # Process in batches following pymoten tutorial
         # https://gallantlab.org/pymoten/auto_examples/introduction/demo_batching.html
         if verbose:
-            print(f'Processing in batches of {batch_size} frames...')
+            print(f"Processing in batches of {batch_size} frames...")
 
         # Get padding window (half the filter width) from pyramid definition
-        filter_temporal_width = pyramid.definition['filter_temporal_width']
+        filter_temporal_width = pyramid.definition["filter_temporal_width"]
         window = int(np.ceil(filter_temporal_width / 2))
 
         if verbose:
-            print(f'Filter temporal width: {filter_temporal_width} frames')
-            print(f'Padding window: {window} frames')
+            print(f"Filter temporal width: {filter_temporal_width} frames")
+            print(f"Padding window: {window} frames")
 
         motion_features = []
         n_batches = int(np.ceil(n_frames / batch_size))
@@ -638,9 +698,11 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
             batch_end = min(end_frame + window, n_frames)
 
             if verbose:
-                print(f'Batch {batch_idx + 1}/{n_batches}: '
-                      f'frames {start_frame}-{end_frame} '
-                      f'(with padding: {batch_start}-{batch_end})')
+                print(
+                    f"Batch {batch_idx + 1}/{n_batches}: "
+                    f"frames {start_frame}-{end_frame} "
+                    f"(with padding: {batch_start}-{batch_end})"
+                )
 
             # Load frames with padding
             frames = images[batch_start:batch_end].numpy()
@@ -650,7 +712,9 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
                 frames = np.transpose(frames, (0, 2, 3, 1))
 
             # Convert to luminance with resizing if specified
-            resize_target = (vdim, hdim) if (target_size is not None or downsample_factor) else None
+            resize_target = (
+                (vdim, hdim) if (target_size is not None or downsample_factor) else None
+            )
             luminance = moten.io.imagearray2luminance(frames, size=resize_target)
 
             # Extract features for padded batch
@@ -668,7 +732,7 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
                 # If fewer frames returned, it's due to leading edge effects
                 if actual_output < expected_output + window:
                     # Take what we got, up to expected_output frames
-                    trimmed = batch_features[:min(expected_output, actual_output)]
+                    trimmed = batch_features[: min(expected_output, actual_output)]
                 else:
                     # Normal case: trim trailing padding
                     trimmed = batch_features[:expected_output]
@@ -683,10 +747,14 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
                 # With proper padding, these should not have edge effects
                 leading_padding = start_frame - batch_start
                 expected_output = end_frame - start_frame
-                trimmed = batch_features[leading_padding:leading_padding + expected_output]
+                trimmed = batch_features[
+                    leading_padding : leading_padding + expected_output
+                ]
 
             if verbose:
-                print(f'  Output: {batch_features.shape[0]} frames, after trimming: {trimmed.shape[0]} frames')
+                print(
+                    f"  Output: {batch_features.shape[0]} frames, after trimming: {trimmed.shape[0]} frames"
+                )
 
             motion_features.append(trimmed)
 
@@ -694,7 +762,7 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
         motion_features = np.vstack(motion_features)
 
         if verbose:
-            print(f'Concatenated all batches: {motion_features.shape}')
+            print(f"Concatenated all batches: {motion_features.shape}")
 
     # Determine which frames are represented in the output
     # Pymoten drops frames symmetrically from both edges based on filter temporal width
@@ -719,19 +787,32 @@ def create_motion_energy_features(images, batch_size=None, verbose=True, **kwarg
         times = np.arange(n_output_frames) / video_fps
 
     if verbose:
-        print(f'Motion energy feature shape: {motion_features.shape}')
-        print(f'Filters per frame: {motion_features.shape[1]}')
+        print(f"Motion energy feature shape: {motion_features.shape}")
+        print(f"Filters per frame: {motion_features.shape[1]}")
         if frames_dropped > 0:
-            print(f'Note: Dropped {frames_dropped} edge frames due to temporal filtering')
-            print(f'      ({frames_dropped_start} from start, {frames_dropped_end} from end)')
-            print(f'      Features represent frames {start_frame} to {end_frame-1} (of {n_frames})')
-            print(f'      Time range: {times[0]:.3f}s to {times[-1]:.3f}s')
+            print(
+                f"Note: Dropped {frames_dropped} edge frames due to temporal filtering"
+            )
+            print(
+                f"      ({frames_dropped_start} from start, {frames_dropped_end} from end)"
+            )
+            print(
+                f"      Features represent frames {start_frame} to {end_frame-1} (of {n_frames})"
+            )
+            print(f"      Time range: {times[0]:.3f}s to {times[-1]:.3f}s")
 
     return times, motion_features
 
 
-def create_scene_cut_features(video_path, detector='content', threshold=None,
-                               min_scene_len=15, dilation_window=0.5, verbose=True, **kwargs):
+def create_scene_cut_features(
+    video_path,
+    detector="content",
+    threshold=None,
+    min_scene_len=15,
+    dilation_window=0.5,
+    verbose=True,
+    **kwargs,
+):
     """Extract scene cut features from video using PySceneDetect.
 
     Creates binary features indicating scene transitions/cuts at each frame.
@@ -823,12 +904,12 @@ def create_scene_cut_features(video_path, detector='content', threshold=None,
     For fMRI encoding models, you may want to use these features with a Delayer
     to model the hemodynamic response to scene transitions.
     """
-    from scenedetect import open_video, SceneManager
+    from scenedetect import SceneManager, open_video
     from scenedetect.detectors import (
-        ContentDetector,
         AdaptiveDetector,
+        ContentDetector,
+        HashDetector,
         ThresholdDetector,
-        HashDetector
     )
 
     # Open video to get metadata
@@ -837,66 +918,68 @@ def create_scene_cut_features(video_path, detector='content', threshold=None,
     n_frames = video.duration.get_frames()
 
     # Create time array
-    times = np.arange(0, n_frames / video_fps, 1/video_fps)
+    times = np.arange(0, n_frames / video_fps, 1 / video_fps)
 
     if verbose:
-        print(f'Detecting scene cuts in video: {video_path}')
-        print(f'  Frames: {n_frames}, FPS: {video_fps:.2f}')
-        print(f'  Duration: {n_frames / video_fps:.2f}s')
-        print(f'  Detector: {detector}')
+        print(f"Detecting scene cuts in video: {video_path}")
+        print(f"  Frames: {n_frames}, FPS: {video_fps:.2f}")
+        print(f"  Duration: {n_frames / video_fps:.2f}s")
+        print(f"  Detector: {detector}")
 
     # Create detector with appropriate threshold
-    if detector == 'content':
+    if detector == "content":
         thresh = threshold if threshold is not None else 27.0
         detector_obj = ContentDetector(
             threshold=thresh,
             min_scene_len=min_scene_len,
-            luma_only=kwargs.get('luma_only', True)
+            luma_only=kwargs.get("luma_only", True),
         )
-    elif detector == 'adaptive':
+    elif detector == "adaptive":
         thresh = threshold if threshold is not None else 3.0
         detector_obj = AdaptiveDetector(
             adaptive_threshold=thresh,
             min_scene_len=min_scene_len,
-            window_width=kwargs.get('window_width', 2),
-            min_content_val=kwargs.get('min_content_val', 15.0)
+            window_width=kwargs.get("window_width", 2),
+            min_content_val=kwargs.get("min_content_val", 15.0),
         )
-    elif detector == 'threshold':
+    elif detector == "threshold":
         thresh = threshold if threshold is not None else 12.0
         detector_obj = ThresholdDetector(
             threshold=thresh,
             min_scene_len=min_scene_len,
-            fade_bias=kwargs.get('fade_bias', 0.0),
-            add_final_scene=kwargs.get('add_final_scene', True)
+            fade_bias=kwargs.get("fade_bias", 0.0),
+            add_final_scene=kwargs.get("add_final_scene", True),
         )
-    elif detector == 'hash':
+    elif detector == "hash":
         thresh = threshold if threshold is not None else 0.395
         detector_obj = HashDetector(
             threshold=thresh,
             min_scene_len=min_scene_len,
-            size=kwargs.get('size', 16),
-            lowpass=kwargs.get('lowpass', 2)
+            size=kwargs.get("size", 16),
+            lowpass=kwargs.get("lowpass", 2),
         )
     else:
-        raise ValueError(f"Unknown detector: {detector}. "
-                        f"Must be 'content', 'adaptive', 'threshold', or 'hash'.")
+        raise ValueError(
+            f"Unknown detector: {detector}. "
+            f"Must be 'content', 'adaptive', 'threshold', or 'hash'."
+        )
 
     if verbose:
-        print(f'  Threshold: {thresh}')
-        print(f'  Min scene length: {min_scene_len} frames')
+        print(f"  Threshold: {thresh}")
+        print(f"  Min scene length: {min_scene_len} frames")
 
     # Create scene manager and detect scenes
     scene_manager = SceneManager()
     scene_manager.add_detector(detector_obj)
 
     if verbose:
-        print('Detecting scenes...')
+        print("Detecting scenes...")
 
     scene_manager.detect_scenes(video)
     scene_list = scene_manager.get_scene_list()
 
     if verbose:
-        print(f'  Found {len(scene_list)} scenes')
+        print(f"  Found {len(scene_list)} scenes")
 
     # Create binary feature array (1 at scene cut frames, 0 elsewhere)
     scene_features = np.zeros((len(times), 1), dtype=np.float32)
@@ -924,11 +1007,11 @@ def create_scene_cut_features(video_path, detector='content', threshold=None,
 
     if verbose:
         n_cuts_marked = int(scene_features.sum())
-        print(f'  Detected {len(cut_frames)} scene cuts')
+        print(f"  Detected {len(cut_frames)} scene cuts")
         if dilation_window > 0:
             half_window = int(np.ceil((dilation_window / 2) * video_fps))
-            print(f'  Dilation window: {dilation_window}s (+/- {half_window} frames)')
-            print(f'  Total frames marked: {n_cuts_marked}')
+            print(f"  Dilation window: {dilation_window}s (+/- {half_window} frames)")
+            print(f"  Total frames marked: {n_cuts_marked}")
         if len(cut_frames) > 0 and len(cut_frames) <= 20:
             cut_times = [times[f] for f in cut_frames if f < len(times)]
             print(f'  Cut times: {[f"{t:.2f}s" for t in cut_times]}')

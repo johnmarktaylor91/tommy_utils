@@ -1,16 +1,16 @@
 """Pipeline building for encoding models - optimized version."""
 
 import numpy as np
-from sklearn.preprocessing import StandardScaler
-from sklearn.pipeline import make_pipeline
-
-from himalaya.ridge import ColumnTransformerNoStack, BandedRidgeCV
+from himalaya.backend import get_backend
 from himalaya.kernel_ridge import (
+    ColumnKernelizer,
+    Kernelizer,
     KernelRidgeCV,
     MultipleKernelRidgeCV,
-    ColumnKernelizer,
-    Kernelizer
 )
+from himalaya.ridge import BandedRidgeCV, ColumnTransformerNoStack
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from .delayer import Delayer
 from .solvers.custom_solvers import (
@@ -18,31 +18,31 @@ from .solvers.custom_solvers import (
     GroupLevelMultipleKernelRidgeCV,
     solve_group_level_group_ridge_random_search,
     solve_group_level_multiple_kernel_ridge_random_search,
-    solve_robust_multiple_kernel_ridge_random_search
+    solve_robust_multiple_kernel_ridge_random_search,
 )
-from himalaya.backend import get_backend
 
 # Register custom solvers with Himalaya
-BandedRidgeCV.ALL_SOLVERS['group_level_random_search'] = (
+BandedRidgeCV.ALL_SOLVERS["group_level_random_search"] = (
     solve_group_level_group_ridge_random_search
 )
-MultipleKernelRidgeCV.ALL_SOLVERS['group_level_random_search'] = (
+MultipleKernelRidgeCV.ALL_SOLVERS["group_level_random_search"] = (
     solve_group_level_multiple_kernel_ridge_random_search
 )
-MultipleKernelRidgeCV.ALL_SOLVERS['robust_random_search'] = (
+MultipleKernelRidgeCV.ALL_SOLVERS["robust_random_search"] = (
     solve_robust_multiple_kernel_ridge_random_search
 )
 
 
-def _create_base_solver_params(n_iter, alphas, n_targets_batch,
-                               n_alphas_batch, n_targets_batch_refit):
+def _create_base_solver_params(
+    n_iter, alphas, n_targets_batch, n_alphas_batch, n_targets_batch_refit
+):
     """Create base solver parameters dict."""
     return {
-        'n_iter': n_iter,
-        'alphas': alphas,
-        'n_targets_batch': n_targets_batch,
-        'n_alphas_batch': n_alphas_batch,
-        'n_targets_batch_refit': n_targets_batch_refit
+        "n_iter": n_iter,
+        "alphas": alphas,
+        "n_targets_batch": n_targets_batch,
+        "n_alphas_batch": n_alphas_batch,
+        "n_targets_batch_refit": n_targets_batch_refit,
     }
 
 
@@ -56,8 +56,9 @@ def _validate_group_level_shapes(Y):
     return Y[0].shape[0]
 
 
-def _create_ridge_model(model_class, solver, solver_params, cv,
-                       Y_in_cpu=False, force_cpu=False, **kwargs):
+def _create_ridge_model(
+    model_class, solver, solver_params, cv, Y_in_cpu=False, force_cpu=False, **kwargs
+):
     """Create a ridge model with common parameters."""
     return model_class(
         solver=solver,
@@ -65,12 +66,19 @@ def _create_ridge_model(model_class, solver, solver_params, cv,
         cv=cv,
         Y_in_cpu=Y_in_cpu,
         force_cpu=force_cpu,
-        **kwargs
+        **kwargs,
     )
 
 
-def create_banded_model(model, delays, feature_space_infos, kernel=None,
-                       n_jobs=None, force_cpu=False, scaler_kwargs=None):
+def create_banded_model(
+    model,
+    delays,
+    feature_space_infos,
+    kernel=None,
+    n_jobs=None,
+    force_cpu=False,
+    scaler_kwargs=None,
+):
     """Create a banded model with preprocessing pipeline.
 
     Parameters
@@ -96,7 +104,7 @@ def create_banded_model(model, delays, feature_space_infos, kernel=None,
     pipeline : sklearn.pipeline.Pipeline
         Complete model pipeline with preprocessing
     """
-    scaler_kwargs = scaler_kwargs or {'with_mean': True, 'with_std': False}
+    scaler_kwargs = scaler_kwargs or {"with_mean": True, "with_std": False}
     scaler = StandardScaler(**scaler_kwargs)
     delayer = Delayer(delays=delays)
 
@@ -108,35 +116,40 @@ def create_banded_model(model, delays, feature_space_infos, kernel=None,
 
     # Create feature tuples for each feature space
     feature_tuples = [
-        (name, preprocess_pipeline, slice_)
-        for name, slice_ in feature_space_infos
+        (name, preprocess_pipeline, slice_) for name, slice_ in feature_space_infos
     ]
 
     # Select appropriate column transformer
     if kernel:
         column_transformer = ColumnKernelizer(
-            feature_tuples,
-            n_jobs=n_jobs,
-            force_cpu=force_cpu
+            feature_tuples, n_jobs=n_jobs, force_cpu=force_cpu
         )
     else:
-        column_transformer = ColumnTransformerNoStack(
-            feature_tuples,
-            n_jobs=n_jobs
-        )
+        column_transformer = ColumnTransformerNoStack(feature_tuples, n_jobs=n_jobs)
 
     return make_pipeline(column_transformer, model)
 
 
-def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
-                            delays=[1,2,3,4], n_iter=20, n_targets_batch=200,
-                            n_alphas_batch=5, n_targets_batch_refit=200,
-                            Y_in_cpu=False, force_cpu=False,
-                            solver="random_search",
-                            solver_params=None,
-                            alphas=np.logspace(1, 20, 20),
-                            n_jobs=None, force_banded_ridge=False, force_multiple_kernel_ridge=False,
-                            scaler_kwargs=None):
+def build_encoding_pipeline(
+    X,
+    Y,
+    inner_cv,
+    feature_space_infos=None,
+    delays=[1, 2, 3, 4],
+    n_iter=20,
+    n_targets_batch=200,
+    n_alphas_batch=5,
+    n_targets_batch_refit=200,
+    Y_in_cpu=False,
+    force_cpu=False,
+    solver="random_search",
+    solver_params=None,
+    alphas=np.logspace(1, 20, 20),
+    n_jobs=None,
+    force_banded_ridge=False,
+    force_multiple_kernel_ridge=False,
+    scaler_kwargs=None,
+):
     """Build an encoding model pipeline with ridge regression.
 
     This function selects the appropriate model type based on the data dimensions
@@ -193,19 +206,20 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
         Complete encoding pipeline
     """
     # Validate input shapes
-    if solver == 'group_level_random_search':
+    if solver == "group_level_random_search":
         assert all([X[0].shape[0] == y.shape[0] for y in Y])
     else:
         assert len(X) == len(Y)
 
-    n_samples = sum(x.shape[0] for x in X)   # avoid materializing full concatenated array
+    n_samples = sum(
+        x.shape[0] for x in X
+    )  # avoid materializing full concatenated array
     n_features = X[0].shape[1]
 
     # Single feature space: use standard kernel ridge
     if not feature_space_infos:
         solver_params = _create_base_solver_params(
-            n_iter, alphas, n_targets_batch,
-            n_alphas_batch, n_targets_batch_refit
+            n_iter, alphas, n_targets_batch, n_alphas_batch, n_targets_batch_refit
         )
 
         ridge = KernelRidgeCV(
@@ -213,92 +227,110 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
             alphas=alphas,
             cv=inner_cv,
             Y_in_cpu=Y_in_cpu,
-            force_cpu=force_cpu
+            force_cpu=force_cpu,
         )
 
-        _scaler_kwargs = scaler_kwargs or {'with_mean': True, 'with_std': False}
+        _scaler_kwargs = scaler_kwargs or {"with_mean": True, "with_std": False}
         scaler = StandardScaler(**_scaler_kwargs)
         delayer = Delayer(delays=delays)
         return make_pipeline(scaler, delayer, ridge)
 
     # Multiple feature spaces: select appropriate model
     use_banded = n_samples > n_features or force_banded_ridge
-    use_banded = use_banded and not force_multiple_kernel_ridge # Force to multiple kernel ridge
+    use_banded = (
+        use_banded and not force_multiple_kernel_ridge
+    )  # Force to multiple kernel ridge
 
     print(f'Using {"banded ridge" if use_banded else "multiple kernel ridge"}')
 
     # Prepare base solver parameters
     base_solver_params = _create_base_solver_params(
-        n_iter, alphas, n_targets_batch,
-        n_alphas_batch, n_targets_batch_refit
+        n_iter, alphas, n_targets_batch, n_alphas_batch, n_targets_batch_refit
     )
 
     if use_banded:
         # Banded Ridge models
-        if solver == 'group_level_random_search':
+        if solver == "group_level_random_search":
             n_samples_group = _validate_group_level_shapes(Y)
-            solver_params = {**base_solver_params, 'n_samples_group': n_samples_group}
+            solver_params = {**base_solver_params, "n_samples_group": n_samples_group}
 
             model = _create_ridge_model(
                 GroupLevelBandedRidge,
-                solver, solver_params, inner_cv,
-                Y_in_cpu, force_cpu,
-                groups="input"
+                solver,
+                solver_params,
+                inner_cv,
+                Y_in_cpu,
+                force_cpu,
+                groups="input",
             )
-        elif solver in ('random_search', 'robust_random_search'):
+        elif solver in ("random_search", "robust_random_search"):
             model = _create_ridge_model(
                 BandedRidgeCV,
-                'random_search', base_solver_params, inner_cv,
-                Y_in_cpu, force_cpu,
-                groups="input"
+                "random_search",
+                base_solver_params,
+                inner_cv,
+                Y_in_cpu,
+                force_cpu,
+                groups="input",
             )
         else:
             raise ValueError(f"Unsupported solver for banded ridge: {solver}")
 
         return create_banded_model(
-            model, delays, feature_space_infos, n_jobs=n_jobs,
-            scaler_kwargs=scaler_kwargs
+            model,
+            delays,
+            feature_space_infos,
+            n_jobs=n_jobs,
+            scaler_kwargs=scaler_kwargs,
         )
 
     else:
         # Multiple Kernel Ridge models
-        if solver == 'group_level_random_search':
+        if solver == "group_level_random_search":
             n_samples_group = _validate_group_level_shapes(Y)
             solver_params = {
                 **base_solver_params,
-                'n_samples_group': n_samples_group,
-                'Ks_in_cpu': force_cpu
+                "n_samples_group": n_samples_group,
+                "Ks_in_cpu": force_cpu,
             }
 
             model = _create_ridge_model(
                 GroupLevelMultipleKernelRidgeCV,
-                solver, solver_params, inner_cv,
+                solver,
+                solver_params,
+                inner_cv,
                 Y_in_cpu=Y_in_cpu,
-                kernels="precomputed"
+                kernels="precomputed",
             )
 
-        elif solver in ('random_search', 'robust_random_search'):
-            _user = dict(solver_params or {})  # copy so we can pop without mutating caller's dict
-            random_state = _user.pop('random_state', None)  # model-level param, not solver param
-            solver_params = {**base_solver_params, 'Ks_in_cpu': force_cpu, **_user}
+        elif solver in ("random_search", "robust_random_search"):
+            _user = dict(
+                solver_params or {}
+            )  # copy so we can pop without mutating caller's dict
+            random_state = _user.pop(
+                "random_state", None
+            )  # model-level param, not solver param
+            solver_params = {**base_solver_params, "Ks_in_cpu": force_cpu, **_user}
 
             model = _create_ridge_model(
                 MultipleKernelRidgeCV,
-                solver, solver_params, inner_cv,
+                solver,
+                solver_params,
+                inner_cv,
                 Y_in_cpu=Y_in_cpu,
                 kernels="precomputed",
-                random_state=random_state  # passed via **kwargs directly to MultipleKernelRidgeCV
+                random_state=random_state,  # passed via **kwargs directly to MultipleKernelRidgeCV
             )
 
-        elif solver == 'hyper_gradient':
+        elif solver == "hyper_gradient":
             # Default hyper_gradient parameters
             default_hg_params = {
-                'max_iter': n_iter,
-                'n_targets_batch': n_targets_batch,
-                'tol': 1e-3,
-                'initial_deltas': "ridgecv",
-                'max_iter_inner_hyper': 1,
-                'hyper_gradient_method': "direct"
+                "max_iter": n_iter,
+                "n_targets_batch": n_targets_batch,
+                "tol": 1e-3,
+                "initial_deltas": "ridgecv",
+                "max_iter_inner_hyper": 1,
+                "hyper_gradient_method": "direct",
             }
             # Merge with user-provided params (user params override defaults)
             if solver_params:
@@ -306,25 +338,38 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
 
             model = _create_ridge_model(
                 MultipleKernelRidgeCV,
-                solver, default_hg_params, inner_cv,
+                solver,
+                default_hg_params,
+                inner_cv,
                 Y_in_cpu=Y_in_cpu,
-                kernels="precomputed"
+                kernels="precomputed",
             )
         else:
             raise ValueError(f"Unsupported solver for kernel ridge: {solver}")
 
         return create_banded_model(
-            model, delays, feature_space_infos,
-            kernel="linear", n_jobs=n_jobs, force_cpu=force_cpu,
-            scaler_kwargs=scaler_kwargs
+            model,
+            delays,
+            feature_space_infos,
+            kernel="linear",
+            n_jobs=n_jobs,
+            force_cpu=force_cpu,
+            scaler_kwargs=scaler_kwargs,
         )
 
 
-def refine_encoding_model(fitted_pipeline, X_train, Y_train,
-                          max_iter=10, max_iter_inner_hyper=10,
-                          hyper_gradient_method="direct",
-                          n_targets_batch=200, tol=1e-3,
-                          top_percentile=None, Y_in_cpu=False):
+def refine_encoding_model(
+    fitted_pipeline,
+    X_train,
+    Y_train,
+    max_iter=10,
+    max_iter_inner_hyper=10,
+    hyper_gradient_method="direct",
+    n_targets_batch=200,
+    tol=1e-3,
+    top_percentile=None,
+    Y_in_cpu=False,
+):
     """Refine a MultipleKernelRidgeCV model using gradient descent.
 
     Takes a fitted pipeline (trained with random_search) and refines the
@@ -392,7 +437,7 @@ def refine_encoding_model(fitted_pipeline, X_train, Y_train,
             f"Got {type(fitted_model).__name__} instead."
         )
 
-    if not hasattr(fitted_model, 'deltas_'):
+    if not hasattr(fitted_model, "deltas_"):
         raise ValueError("Model must be fitted and have 'deltas_' attribute.")
 
     # Determine which targets to refine
@@ -429,8 +474,14 @@ def refine_encoding_model(fitted_pipeline, X_train, Y_train,
         initial_deltas = fitted_model.deltas_
 
     # Convert deltas to numpy for analysis
-    deltas_np = backend.to_numpy(initial_deltas) if hasattr(backend, 'to_numpy') else np.asarray(initial_deltas)
-    print(f"Initial deltas range: [{np.nanmin(deltas_np):.2f}, {np.nanmax(deltas_np):.2f}]")
+    deltas_np = (
+        backend.to_numpy(initial_deltas)
+        if hasattr(backend, "to_numpy")
+        else np.asarray(initial_deltas)
+    )
+    print(
+        f"Initial deltas range: [{np.nanmin(deltas_np):.2f}, {np.nanmax(deltas_np):.2f}]"
+    )
 
     # Find targets with valid deltas (no NaN or Inf in any kernel)
     # Targets with -inf deltas indicate the random search couldn't find good hyperparameters
@@ -465,27 +516,28 @@ def refine_encoding_model(fitted_pipeline, X_train, Y_train,
 
     # Create gradient descent solver parameters
     solver_params = {
-        'max_iter': max_iter,
-        'max_iter_inner_hyper': max_iter_inner_hyper,
-        'hyper_gradient_method': hyper_gradient_method,
-        'n_targets_batch': n_targets_batch,
-        'tol': tol,
-        'initial_deltas': initial_deltas  # Warm start from random search
+        "max_iter": max_iter,
+        "max_iter_inner_hyper": max_iter_inner_hyper,
+        "hyper_gradient_method": hyper_gradient_method,
+        "n_targets_batch": n_targets_batch,
+        "tol": tol,
+        "initial_deltas": initial_deltas,  # Warm start from random search
     }
 
     # Create refined model with hyper_gradient solver
     refined_model = MultipleKernelRidgeCV(
         kernels="precomputed",
-        solver='hyper_gradient',
+        solver="hyper_gradient",
         solver_params=solver_params,
         cv=fitted_model.cv,
-        Y_in_cpu=Y_in_cpu
+        Y_in_cpu=Y_in_cpu,
     )
 
     # Reuse preprocessing from original pipeline (all steps except the last)
     preprocessing_steps = fitted_pipeline.steps[:-1]
-    refined_pipeline = make_pipeline(*[step[1] for step in preprocessing_steps],
-                                     refined_model)
+    refined_pipeline = make_pipeline(
+        *[step[1] for step in preprocessing_steps], refined_model
+    )
 
     # Fit refined pipeline
     print("Fitting refined model with gradient descent...")

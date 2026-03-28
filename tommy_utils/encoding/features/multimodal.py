@@ -1,12 +1,13 @@
 """Multimodal feature extraction for encoding models."""
 
 import os
+
 import numpy as np
 import torch
 from tqdm import trange
 
-from ...config.models import MULTIMODAL_MODELS_DICT, MULTIMODAL_CONFIG
-from ..utils.helpers import get_device, chunk_video_clips
+from ...config.models import MULTIMODAL_CONFIG, MULTIMODAL_MODELS_DICT
+from ..utils.helpers import chunk_video_clips, get_device
 
 
 def load_multimodal_model(model_name, cache_dir=None):
@@ -32,19 +33,21 @@ def load_multimodal_model(model_name, cache_dir=None):
         If model_name is not in MULTIMODAL_MODELS_DICT
     """
     if cache_dir:
-        os.environ['TRANSFORMERS_CACHE'] = cache_dir
+        os.environ["TRANSFORMERS_CACHE"] = cache_dir
 
-    from transformers import AutoProcessor, AutoModel
+    from transformers import AutoModel, AutoProcessor
 
     if model_name not in MULTIMODAL_MODELS_DICT:
-        raise ValueError(f'Model {model_name} not in MULTIMODAL_MODELS_DICT')
+        raise ValueError(f"Model {model_name} not in MULTIMODAL_MODELS_DICT")
 
     # For some reason loading model after processor causes nans with video embedding model
-    model = AutoModel.from_pretrained(MULTIMODAL_MODELS_DICT[model_name]) #, use_safetensors=True)
+    model = AutoModel.from_pretrained(
+        MULTIMODAL_MODELS_DICT[model_name]
+    )  # , use_safetensors=True)
     processor = AutoProcessor.from_pretrained(MULTIMODAL_MODELS_DICT[model_name])
 
     model.eval()
-    
+
     return processor, model
 
 
@@ -106,29 +109,34 @@ def create_multimodal_features(
     # Validate model and infer modality from inputs
     config = MULTIMODAL_CONFIG[model_name]
 
-    if video and audio and 'audio_video' in config['modalities']:
-        modality = 'audio_video'
-    elif text and 'text' in config['modalities']:
-        modality = 'text'
-    elif (video or images) and 'image' in config['modalities']:
-        modality = 'image'
+    if video and audio and "audio_video" in config["modalities"]:
+        modality = "audio_video"
+    elif text and "text" in config["modalities"]:
+        modality = "text"
+    elif (video or images) and "image" in config["modalities"]:
+        modality = "image"
     else:
-        raise ValueError(f'Invalid inputs for {model_name}. Supported: {config["modalities"]}')
+        raise ValueError(
+            f'Invalid inputs for {model_name}. Supported: {config["modalities"]}'
+        )
 
     # Setup
     device = get_device(device)
     processor, model = load_multimodal_model(model_name, cache_dir)
     model = model.to(device)
-    extract_fn = getattr(model, config['methods'][modality])
+    extract_fn = getattr(model, config["methods"][modality])
 
     features_list = []
     times = None
 
     # TEXT
-    if modality == 'text':
+    if modality == "text":
         text = [text] if isinstance(text, str) else text
-        inputs = processor(text=text, return_tensors='pt', padding=True)
-        inputs = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in inputs.items()}
+        inputs = processor(text=text, return_tensors="pt", padding=True)
+        inputs = {
+            k: v.to(device) if isinstance(v, torch.Tensor) else v
+            for k, v in inputs.items()
+        }
 
         with torch.no_grad():
             embeds = extract_fn(**inputs).detach().cpu()
@@ -137,18 +145,23 @@ def create_multimodal_features(
         features_list.append(embeds.numpy())
 
     # IMAGE
-    elif modality == 'image':
+    elif modality == "image":
         if video:
             fps = int(video.metadata.average_fps)
             times = np.arange(len(video)) / fps
             batches = chunk_video_clips(video, batch_size)
         else:
             images = [images] if not isinstance(images, (list, tuple)) else images
-            batches = (images[i:i + batch_size] for i in range(0, len(images), batch_size))
+            batches = (
+                images[i : i + batch_size] for i in range(0, len(images), batch_size)
+            )
 
         for batch in batches:
-            inputs = processor(images=batch, return_tensors='pt')
-            inputs = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in inputs.items()}
+            inputs = processor(images=batch, return_tensors="pt")
+            inputs = {
+                k: v.to(device) if isinstance(v, torch.Tensor) else v
+                for k, v in inputs.items()
+            }
 
             with torch.no_grad():
                 embeds = extract_fn(**inputs).detach().cpu()
@@ -170,17 +183,21 @@ def create_multimodal_features(
             times = np.arange(n_frames) / video_fps
         else:
             # Extract at temporal_subsample intervals
-            assert temporal_subsample <= window_size, 'Temporal subsample must be less than or equal to window size'
+            assert (
+                temporal_subsample <= window_size
+            ), "Temporal subsample must be less than or equal to window size"
             times = np.arange(0, total_duration, temporal_subsample)
 
         # Get required sample rate for the model
         source_sr = audio.metadata.sample_rate
         # For PE_AV and similar models, check processor config for required sample rate
-        if hasattr(processor, 'feature_extractor') and hasattr(processor.feature_extractor, 'sampling_rate'):
+        if hasattr(processor, "feature_extractor") and hasattr(
+            processor.feature_extractor, "sampling_rate"
+        ):
             target_sr = processor.feature_extractor.sampling_rate
         else:
             # Default to 48000 for PE_AV if not found in processor
-            target_sr = 48000 if 'pe_av' in model_name.lower() else source_sr
+            target_sr = 48000 if "pe_av" in model_name.lower() else source_sr
 
         # Resample audio decoder if needed
         if source_sr != target_sr:
@@ -192,15 +209,17 @@ def create_multimodal_features(
         video_duration = metadata.duration_seconds_from_header
 
         if video_duration > audio_duration + 1.0:  # More than 1 second difference
-            print(f"Warning: Video ({video_duration:.2f}s) longer than audio ({audio_duration:.2f}s). "
-                  f"Will pad with silence for {video_duration - audio_duration:.2f}s")
+            print(
+                f"Warning: Video ({video_duration:.2f}s) longer than audio ({audio_duration:.2f}s). "
+                f"Will pad with silence for {video_duration - audio_duration:.2f}s"
+            )
 
         # Calculate the number of samples/frames needed for a full window
         window_audio_samples = int(window_size * target_sr)
         window_video_frames = int(window_size * video_fps)
 
         # Use trange for progress bar
-        iterator = trange(len(times), desc=f'Extracting {model_name} features')
+        iterator = trange(len(times), desc=f"Extracting {model_name} features")
 
         for idx in iterator:
             current_time = times[idx]
@@ -208,17 +227,25 @@ def create_multimodal_features(
             # Calculate temporal window: [current_time - window_size, current_time]
             window_start_time = max(0, current_time - window_size)
             if temporal_subsample is None:
-                window_end_time = current_time + (1 / video_fps)  # Include current frame
+                window_end_time = current_time + (
+                    1 / video_fps
+                )  # Include current frame
             else:
-                window_end_time = max(current_time, temporal_subsample)  # Ensure non-zero end time
+                window_end_time = max(
+                    current_time, temporal_subsample
+                )  # Ensure non-zero end time
 
             # Extract video frames in the temporal window
-            video_samples = video.get_frames_played_in_range(window_start_time, window_end_time)
+            video_samples = video.get_frames_played_in_range(
+                window_start_time, window_end_time
+            )
 
             # Extract audio for the same temporal window (with graceful handling of missing audio)
             if window_end_time <= audio_duration:
                 # Normal case: audio exists for this entire window
-                audio_samples = audio.get_samples_played_in_range(window_start_time, window_end_time)
+                audio_samples = audio.get_samples_played_in_range(
+                    window_start_time, window_end_time
+                )
                 audio_data = audio_samples.data.squeeze(0)
 
                 # Verify resampling on first iteration
@@ -235,7 +262,9 @@ def create_multimodal_features(
                 # Partial overlap: get what we can and pad the rest with silence
                 try:
                     # Extract available audio up to where it ends
-                    audio_samples = audio.get_samples_played_in_range(window_start_time, audio_duration)
+                    audio_samples = audio.get_samples_played_in_range(
+                        window_start_time, audio_duration
+                    )
                     audio_data = audio_samples.data.squeeze(0)
 
                     # Verify resampling on first iteration
@@ -249,7 +278,9 @@ def create_multimodal_features(
                     # Pad to expected length with silence at the end
                     if audio_data.shape[-1] < window_audio_samples:
                         pad_size = window_audio_samples - audio_data.shape[-1]
-                        audio_data = torch.nn.functional.pad(audio_data, (0, pad_size), mode='constant', value=0)
+                        audio_data = torch.nn.functional.pad(
+                            audio_data, (0, pad_size), mode="constant", value=0
+                        )
                 except RuntimeError as e:
                     # Fallback to silence if even partial extraction fails
                     if "No audio frames were decoded" in str(e):
@@ -265,7 +296,9 @@ def create_multimodal_features(
             # Pad audio with zeros at the beginning if we don't have enough samples
             if audio_data.shape[-1] < window_audio_samples:
                 pad_size = window_audio_samples - audio_data.shape[-1]
-                audio_data = torch.nn.functional.pad(audio_data, (pad_size, 0), mode='constant', value=0)
+                audio_data = torch.nn.functional.pad(
+                    audio_data, (pad_size, 0), mode="constant", value=0
+                )
 
             # Pad video with zeros at the beginning if we don't have enough frames
             # video_data is [T, C, H, W]
@@ -273,7 +306,10 @@ def create_multimodal_features(
                 pad_size = window_video_frames - video_data.shape[0]
                 # Pad temporal dimension (dim 0)
                 video_data = torch.nn.functional.pad(
-                    video_data, (0, 0, 0, 0, 0, 0, pad_size, 0), mode='constant', value=0
+                    video_data,
+                    (0, 0, 0, 0, 0, 0, pad_size, 0),
+                    mode="constant",
+                    value=0,
                 )
 
             inputs = processor(
@@ -281,11 +317,16 @@ def create_multimodal_features(
                 audio=audio_data,
                 fps=video_fps,
                 sampling_rate=target_sr,
-                return_tensors='pt',
+                return_tensors="pt",
             )
-            inputs = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in inputs.items()}
+            inputs = {
+                k: v.to(device) if isinstance(v, torch.Tensor) else v
+                for k, v in inputs.items()
+            }
 
-            with torch.inference_mode(), torch.autocast(device.type, dtype=torch.bfloat16):
+            with torch.inference_mode(), torch.autocast(
+                device.type, dtype=torch.bfloat16
+            ):
                 embeds = extract_fn(**inputs)
                 embeds = embeds.audio_video_embeds.detach().cpu().float()
             features_list.append(embeds.numpy())

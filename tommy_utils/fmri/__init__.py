@@ -6,8 +6,6 @@ This subpackage provides:
 - Brain atlas manipulation and parcellation
 """
 
-from . import fmriprep
-from . import afni
-from . import atlas
+from . import afni, atlas, fmriprep
 
-__all__ = ['fmriprep', 'afni', 'atlas']
+__all__ = ["fmriprep", "afni", "atlas"]

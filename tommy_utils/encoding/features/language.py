@@ -7,28 +7,27 @@ This module provides functions for extracting language features including:
 """
 
 import json
+
 import numpy as np
 import pandas as pd
-from ...config.paths import get_phonemes_path, get_articulation_dict_path
 
+from ...config.paths import get_articulation_dict_path, get_phonemes_path
 
 # Load CMU phoneme dictionary
 CMU_PHONEMES = pd.read_csv(
-    get_phonemes_path(),
-    header=None,
-    names=['phoneme', 'type'],
-    sep="\t"
+    get_phonemes_path(), header=None, names=["phoneme", "type"], sep="\t"
 )
 
 # Load articulatory feature dictionary (all 39 CMU phonemes)
-with open(get_articulation_dict_path(), 'r') as _f:
+with open(get_articulation_dict_path(), "r") as _f:
     _articulation_data = json.load(_f)
-ARTICULATION_DICT = _articulation_data['phoneme_map']
-ARTICULATION_FEATURES = _articulation_data['articulation_order']
+ARTICULATION_DICT = _articulation_data["phoneme_map"]
+ARTICULATION_FEATURES = _articulation_data["articulation_order"]
 
 ########################################################
 ##########  LOW-LEVEL -- PHONEME/ARTICULATION ##########
 ########################################################
+
 
 def _build_articulation_matrix():
     """Build a (n_phonemes, n_articulations) mapping matrix.
@@ -44,9 +43,11 @@ def _build_articulation_matrix():
     n_phonemes = len(CMU_PHONEMES)
     n_articulations = len(ARTICULATION_FEATURES)
     matrix = np.zeros((n_phonemes, n_articulations), dtype=int)
-    for i, phoneme in enumerate(CMU_PHONEMES['phoneme']):
+    for i, phoneme in enumerate(CMU_PHONEMES["phoneme"]):
         if phoneme in ARTICULATION_DICT:
-            matrix[i] = np.isin(ARTICULATION_FEATURES, ARTICULATION_DICT[phoneme]).astype(int)
+            matrix[i] = np.isin(
+                ARTICULATION_FEATURES, ARTICULATION_DICT[phoneme]
+            ).astype(int)
     return matrix
 
 
@@ -68,33 +69,34 @@ def create_phoneme_features(df_transcript):
     phoneme_time_features = []
 
     for i, row in df_transcript.iterrows():
-        if row['case'] != 'success' or row['alignedWord'] == '<unk>':
+        if row["case"] != "success" or row["alignedWord"] == "<unk>":
             continue
 
-        phoneme_start = row['start']
+        phoneme_start = row["start"]
         word_phonemes = []
 
-        for item in row['phones']:
-            phoneme = item['phone'].split('_')[0].upper()
-            one_hot_phoneme = np.asarray(CMU_PHONEMES['phoneme'] == phoneme).astype(int)
+        for item in row["phones"]:
+            phoneme = item["phone"].split("_")[0].upper()
+            one_hot_phoneme = np.asarray(CMU_PHONEMES["phoneme"] == phoneme).astype(int)
 
             if sum(one_hot_phoneme) != 1:
-                print(f'Word {i} - skipping phoneme: {phoneme}')
-                phoneme_start += item['duration']
+                print(f"Word {i} - skipping phoneme: {phoneme}")
+                phoneme_start += item["duration"]
                 continue
 
             phoneme_info = (phoneme_start, one_hot_phoneme)
             word_phonemes.append(phoneme_info)
-            phoneme_start += item['duration']
+            phoneme_start += item["duration"]
 
         phoneme_time_features.append(word_phonemes)
 
     phoneme_time_features = sum(phoneme_time_features, [])
     times, phoneme_features = [np.stack(item) for item in zip(*phoneme_time_features)]
 
-    print(f'Phoneme feature space is size: {phoneme_features.shape}')
+    print(f"Phoneme feature space is size: {phoneme_features.shape}")
 
     return times, phoneme_features
+
 
 def create_articulation_features(df_transcript):
     """Convert Gentle transcript to multi-hot articulatory features.
@@ -119,13 +121,15 @@ def create_articulation_features(df_transcript):
     mapping_matrix = _build_articulation_matrix()
     articulation_features = phoneme_features @ mapping_matrix
 
-    print(f'Articulation feature space is size: {articulation_features.shape}')
+    print(f"Articulation feature space is size: {articulation_features.shape}")
 
     return times, articulation_features
+
 
 ########################################################
 ##########  SEMANTIC-LEVEL -- WORD EMBEDDINGS ##########
 ########################################################
+
 
 def create_word_features(df_transcript, word_model):
     """Extract word embeddings from Gensim model.
@@ -147,29 +151,37 @@ def create_word_features(df_transcript, word_model):
     word_time_features = []
 
     for i, row in df_transcript.iterrows():
-        word = row['word']
+        word = row["word"]
 
         # Check if word exists in model vocabulary
-        if 'fasttext' in str(type(word_model)) or word in word_model.key_to_index:
+        if "fasttext" in str(type(word_model)) or word in word_model.key_to_index:
             word_vector = word_model[word]
         else:
             continue
 
-        word_time_info = (row['start'], word_vector)
+        word_time_info = (row["start"], word_vector)
         word_time_features.append(word_time_info)
 
     times, word_features = [np.stack(item) for item in zip(*word_time_features)]
 
-    print(f'Word feature space is size: {word_features.shape}')
+    print(f"Word feature space is size: {word_features.shape}")
 
     return times, word_features
+
 
 ########################################################
 ######### CONTEXTUAL -- TRANSFORMER EMBEDDINGS #########
 ########################################################
 
-def create_transformer_features(df_transcript, tokenizer, model, window_size=25,
-                                bidirectional=False, add_punctuation=False):
+
+def create_transformer_features(
+    df_transcript,
+    tokenizer,
+    model,
+    window_size=25,
+    bidirectional=False,
+    add_punctuation=False,
+):
     """Extract contextualized word embeddings from transformer models.
 
     Parameters
@@ -201,30 +213,23 @@ def create_transformer_features(df_transcript, tokenizer, model, window_size=25,
 
     # Create segments for windowed contextualization
     segments = nlp.get_segment_indices(
-        n_words=len(df_transcript),
-        window_size=window_size,
-        bidirectional=bidirectional
+        n_words=len(df_transcript), window_size=window_size, bidirectional=bidirectional
     )
 
     for (i, row), segment in zip(df_transcript.iterrows(), segments):
-        print(f'Processing segment {i+1}/{len(df_transcript)}')
+        print(f"Processing segment {i+1}/{len(df_transcript)}")
 
         inputs = nlp.transcript_to_input(
-            df_transcript,
-            segment,
-            add_punctuation=add_punctuation
+            df_transcript, segment, add_punctuation=add_punctuation
         )
 
         # Extract embeddings for the last word (target word)
         word_embeddings = nlp.extract_word_embeddings(
-            [inputs],
-            tokenizer,
-            model,
-            word_indices=-1
+            [inputs], tokenizer, model, word_indices=-1
         )
         word_embeddings = word_embeddings.squeeze()
 
-        word_time_info = (row['start'], word_embeddings.squeeze())
+        word_time_info = (row["start"], word_embeddings.squeeze())
         word_time_features.append(word_time_info)
 
     times, word_features = [np.stack(item) for item in zip(*word_time_features)]
@@ -232,13 +237,15 @@ def create_transformer_features(df_transcript, tokenizer, model, window_size=25,
     # Move layers to first dimension: (n_layers, n_words, hidden_size)
     word_features = np.moveaxis(word_features, 0, 1)
 
-    print(f'Transformer feature space is size: {word_features.shape}')
+    print(f"Transformer feature space is size: {word_features.shape}")
 
     return times, word_features
+
 
 ########################################################
 ##########  NUISANCE FEATURES -- RATE/DURATION #########
 ########################################################
+
 
 def create_phoneme_rate_features(df_transcript):
     """Create a phoneme-rate feature (one impulse per phoneme onset).
@@ -262,7 +269,7 @@ def create_phoneme_rate_features(df_transcript):
     times, _ = create_phoneme_features(df_transcript)
     phoneme_rate = np.ones((len(times), 1), dtype=int)
 
-    print(f'Phoneme rate feature space is size: {phoneme_rate.shape}')
+    print(f"Phoneme rate feature space is size: {phoneme_rate.shape}")
 
     return times, phoneme_rate
 
@@ -289,12 +296,12 @@ def create_word_rate_features(df_transcript):
     word_time_features = []
 
     for i, row in df_transcript.iterrows():
-        if row['case'] != 'success' or row['alignedWord'] == '<unk>':
+        if row["case"] != "success" or row["alignedWord"] == "<unk>":
             continue
-        word_time_features.append((row['start'], np.array([1])))
+        word_time_features.append((row["start"], np.array([1])))
 
     times, word_rate = [np.stack(item) for item in zip(*word_time_features)]
 
-    print(f'Word rate feature space is size: {word_rate.shape}')
+    print(f"Word rate feature space is size: {word_rate.shape}")
 
     return times, word_rate

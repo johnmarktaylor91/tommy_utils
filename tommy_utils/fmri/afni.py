@@ -27,15 +27,15 @@ def create_stim_times_regressor(df, onset_var, timing_offset=0):
     regressor : list of str
         List of onset times formatted for AFNI
     """
-    print(f'There are {len(df)} entries')
+    print(f"There are {len(df)} entries")
 
     df = df.dropna()
-    print(f'There are {len(df)} entries after removing NaNs')
+    print(f"There are {len(df)} entries after removing NaNs")
 
     # Apply timing offset
     df[onset_var] = df[onset_var] + timing_offset
 
-    regressor = [f'{onset:.2f}' for onset in df[onset_var].values]
+    regressor = [f"{onset:.2f}" for onset in df[onset_var].values]
     return df, regressor
 
 
@@ -62,15 +62,17 @@ def create_AM_regressor(df, AM_var, onset_var, timing_offset=0):
     regressor : list of str
         List of onset*amplitude pairs formatted for AFNI
     """
-    print(f'There are {len(df)} entries')
+    print(f"There are {len(df)} entries")
 
     df = df.dropna()
-    print(f'There are {len(df)} entries after removing NaNs')
+    print(f"There are {len(df)} entries after removing NaNs")
 
     # Apply timing offset
     df[onset_var] = df[onset_var] + timing_offset
-    regressor = [f'{onset:.2f}*{amplitude:.2f}'
-                 for onset, amplitude in df[[onset_var, AM_var]].values]
+    regressor = [
+        f"{onset:.2f}*{amplitude:.2f}"
+        for onset, amplitude in df[[onset_var, AM_var]].values
+    ]
 
     return df, regressor
 
@@ -101,28 +103,31 @@ def create_DM_regressor(df, DM_var, onset_var, timing_offset=0, min_duration=0):
     regressor : list of str
         List of onset:duration pairs formatted for AFNI
     """
-    print(f'There are {len(df)} entries')
+    print(f"There are {len(df)} entries")
 
     df = df.dropna()
-    print(f'There are {len(df)} entries after removing NaNs')
+    print(f"There are {len(df)} entries after removing NaNs")
 
     # Apply timing offset
     df[onset_var] = df[onset_var] + timing_offset
 
     # Filter by duration
     time_filter = df[DM_var] >= min_duration
-    df['time_filter'] = time_filter
+    df["time_filter"] = time_filter
 
-    print(f'{sum(time_filter)} entries are longer than {min_duration} seconds')
+    print(f"{sum(time_filter)} entries are longer than {min_duration} seconds")
 
-    filtered = df[df['time_filter']]
-    regressor = [f'{onset:.2f}:{duration:.2f}'
-                 for onset, duration in filtered[[onset_var, DM_var]].values]
+    filtered = df[df["time_filter"]]
+    regressor = [
+        f"{onset:.2f}:{duration:.2f}"
+        for onset, duration in filtered[[onset_var, DM_var]].values
+    ]
     return df, regressor
 
 
-def create_DM_AM_regressor(df, DM_var, AM_var, onset_var, timing_offset=0,
-                          min_duration=0):
+def create_DM_AM_regressor(
+    df, DM_var, AM_var, onset_var, timing_offset=0, min_duration=0
+):
     """Create a duration-modulated and amplitude-modulated regressor.
 
     Combines duration and amplitude modulation: onset*amplitude:duration
@@ -150,24 +155,25 @@ def create_DM_AM_regressor(df, DM_var, AM_var, onset_var, timing_offset=0,
     regressor : list of str
         List of onset*amplitude:duration triplets formatted for AFNI
     """
-    print(f'There are {len(df)} entries')
+    print(f"There are {len(df)} entries")
 
     df = df.dropna()
-    print(f'There are {len(df)} entries after removing NaNs')
+    print(f"There are {len(df)} entries after removing NaNs")
 
     # Apply timing offset
     df[onset_var] = df[onset_var] + timing_offset
 
     # Filter by duration
     time_filter = df[DM_var] >= min_duration
-    df['time_filter'] = time_filter
+    df["time_filter"] = time_filter
 
-    print(f'{sum(time_filter)} entries are longer than {min_duration} seconds')
+    print(f"{sum(time_filter)} entries are longer than {min_duration} seconds")
 
-    filtered = df[df['time_filter']]
-    regressor = [f'{onset:.2f}*{amplitude:.2f}:{duration:.2f}'
-                 for onset, duration, amplitude
-                 in filtered[[onset_var, DM_var, AM_var]].values]
+    filtered = df[df["time_filter"]]
+    regressor = [
+        f"{onset:.2f}*{amplitude:.2f}:{duration:.2f}"
+        for onset, duration, amplitude in filtered[[onset_var, DM_var, AM_var]].values
+    ]
     return df, regressor
 
 
@@ -181,5 +187,5 @@ def write_regressor(regressor_list, out_fn):
     out_fn : str
         Output file path
     """
-    with open(out_fn, 'w') as f:
-        f.write(' '.join(regressor_list))
+    with open(out_fn, "w") as f:
+        f.write(" ".join(regressor_list))

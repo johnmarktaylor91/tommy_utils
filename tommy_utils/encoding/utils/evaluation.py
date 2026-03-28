@@ -1,27 +1,26 @@
 """Model evaluation utilities for encoding models."""
 
-import numpy as np
 import himalaya
 import himalaya.scoring
+import numpy as np
 from himalaya.backend import get_backend
-
 
 # Model type classifications for extracting parameters
 BANDED_RIDGE_MODELS = [
-    'GroupRidgeCV',
-    'BandedRidgeCV',
-    'GroupLevelBandedRidgeCV',
+    "GroupRidgeCV",
+    "BandedRidgeCV",
+    "GroupLevelBandedRidgeCV",
 ]
 
 KERNEL_RIDGE_MODELS = [
-    'KernelRidgeCV',
-    'MultipleKernelRidgeCV',
-    'GroupLevelMultipleKernelRidgeCV'
+    "KernelRidgeCV",
+    "MultipleKernelRidgeCV",
+    "GroupLevelMultipleKernelRidgeCV",
 ]
 
 # Non-group-level models supported by get_primal_weights
-_PRIMAL_BANDED_MODELS = ['GroupRidgeCV', 'BandedRidgeCV']
-_PRIMAL_KERNEL_MODELS = ['KernelRidgeCV', 'MultipleKernelRidgeCV']
+_PRIMAL_BANDED_MODELS = ["GroupRidgeCV", "BandedRidgeCV"]
+_PRIMAL_KERNEL_MODELS = ["KernelRidgeCV", "MultipleKernelRidgeCV"]
 
 
 def get_primal_weights(pipeline, delays=[1, 2, 3, 4], pre_delay=False):
@@ -78,7 +77,7 @@ def get_primal_weights(pipeline, delays=[1, 2, 3, 4], pre_delay=False):
         # coef_ ordering: [space1_d1..space1_dK | space2_d1..space2_dK | ...]
         coef = np.asarray(backend.to_cpu(model.coef_))
         raw_sizes = [
-            t[1].named_steps['delayer'].n_features_in_
+            t[1].named_steps["delayer"].n_features_in_
             for t in pipeline[-2].transformers_
         ]
         # pipeline-delayed: n_features_in_ = n_i, block = n_i * K
@@ -87,11 +86,11 @@ def get_primal_weights(pipeline, delays=[1, 2, 3, 4], pre_delay=False):
         coef_list = []
         start = 0
         for n_delayed in delayed_sizes:
-            coef_list.append(coef[start:start + n_delayed])
+            coef_list.append(coef[start : start + n_delayed])
             start += n_delayed
 
     elif model_name in _PRIMAL_KERNEL_MODELS:
-        if 'delayer' in pipeline.named_steps:
+        if "delayer" in pipeline.named_steps:
             # Single space: KernelRidgeCV(kernel="linear")
             # get_primal_coef() uses stored self.X_fit_ — no args needed
             coef_list = [np.asarray(backend.to_cpu(model.get_primal_coef()))]
@@ -101,14 +100,13 @@ def get_primal_weights(pipeline, delays=[1, 2, 3, 4], pre_delay=False):
             # weights already incorporated (X_fit.T @ dual_weights * exp_deltas_i)
             Xs_fit = pipeline[-2].get_X_fit()
             coef_list = [
-                np.asarray(backend.to_cpu(c))
-                for c in model.get_primal_coef(Xs_fit)
+                np.asarray(backend.to_cpu(c)) for c in model.get_primal_coef(Xs_fit)
             ]
     else:
         raise ValueError(
-            f'get_primal_weights does not support {model_name}. '
-            f'Supported banded ridge: {_PRIMAL_BANDED_MODELS}. '
-            f'Supported kernel ridge: {_PRIMAL_KERNEL_MODELS}.'
+            f"get_primal_weights does not support {model_name}. "
+            f"Supported banded ridge: {_PRIMAL_BANDED_MODELS}. "
+            f"Supported kernel ridge: {_PRIMAL_KERNEL_MODELS}."
         )
 
     feature_space_names = _get_feature_space_names(pipeline, model_name)
@@ -120,11 +118,10 @@ def get_primal_weights(pipeline, delays=[1, 2, 3, 4], pre_delay=False):
         weights.append(block.reshape(n_delays, n_features, n_voxels))
 
     kernel_weights = None
-    if hasattr(model, 'deltas_') and model.deltas_ is not None:
+    if hasattr(model, "deltas_") and model.deltas_ is not None:
         deltas = np.asarray(backend.to_cpu(model.deltas_))
         kernel_weights = {
-            feature_space_names[i]: deltas[i].tolist()
-            for i in range(len(weights))
+            feature_space_names[i]: deltas[i].tolist() for i in range(len(weights))
         }
 
     metadata = {
@@ -182,12 +179,14 @@ def _get_feature_space_names(pipeline, model_name):
     """Extract feature space names from the pipeline's ColumnTransformer."""
     if model_name in _PRIMAL_BANDED_MODELS or model_name in _PRIMAL_KERNEL_MODELS:
         ct = pipeline[-2]
-        if hasattr(ct, 'transformers_'):
+        if hasattr(ct, "transformers_"):
             return [name for name, _, _ in ct.transformers_]
     return [f"space_{i}" for i in range(100)]
 
 
-def get_all_banded_metrics(pipeline, X_test=None, Y_test=None, use_split=False, Y_pred=None):
+def get_all_banded_metrics(
+    pipeline, X_test=None, Y_test=None, use_split=False, Y_pred=None
+):
     """Compute comprehensive metrics for encoding model.
 
     Parameters
@@ -214,23 +213,21 @@ def get_all_banded_metrics(pipeline, X_test=None, Y_test=None, use_split=False, 
 
     # Get reference array for type casting
     if pipeline[-1].__class__.__name__ in BANDED_RIDGE_MODELS:
-        ref_arr = pipeline[-1].__dict__['coef_']
+        ref_arr = pipeline[-1].__dict__["coef_"]
     elif pipeline[-1].__class__.__name__ in KERNEL_RIDGE_MODELS:
-        ref_arr = pipeline[-1].__dict__['dual_coef_']
+        ref_arr = pipeline[-1].__dict__["dual_coef_"]
     else:
-        raise ValueError(
-            f'Model must be a form of banded ridge or kernel ridge model'
-        )
+        raise ValueError(f"Model must be a form of banded ridge or kernel ridge model")
 
     Y_test = backend.asarray_like(Y_test, ref_arr)
 
     results = {}
 
     metrics = {
-        'correlation': getattr(himalaya.scoring, 'correlation_score'),
-        'correlation-split': getattr(himalaya.scoring, 'correlation_score_split'),
-        'r2': getattr(himalaya.scoring, 'r2_score'),
-        'r2-split': getattr(himalaya.scoring, 'r2_score_split')
+        "correlation": getattr(himalaya.scoring, "correlation_score"),
+        "correlation-split": getattr(himalaya.scoring, "correlation_score_split"),
+        "r2": getattr(himalaya.scoring, "r2_score"),
+        "r2-split": getattr(himalaya.scoring, "r2_score_split"),
     }
 
     # Use pre-computed predictions if provided, otherwise compute from X_test
@@ -242,17 +239,17 @@ def get_all_banded_metrics(pipeline, X_test=None, Y_test=None, use_split=False, 
         X_test = backend.asarray_like(X_test, ref_arr)
         Y_pred = pipeline.predict(X_test)
         Y_pred = backend.asarray_like(Y_pred, Y_test)
-    results['prediction'] = Y_pred
+    results["prediction"] = Y_pred
 
     if use_split:
         if X_test is None:
             raise ValueError("X_test is required when use_split=True.")
         Y_pred_split = pipeline.predict(X_test, split=True)
         Y_pred_split = backend.asarray_like(Y_pred_split, Y_test)
-        results['prediction-split'] = Y_pred_split
+        results["prediction-split"] = Y_pred_split
 
     for metric, fx in metrics.items():
-        if 'split' in metric:
+        if "split" in metric:
             if use_split:
                 score = fx(Y_test, Y_pred)
             else:
@@ -263,10 +260,10 @@ def get_all_banded_metrics(pipeline, X_test=None, Y_test=None, use_split=False, 
         results[metric] = score
 
     # Calculate residuals
-    results['residuals'] = (Y_test - results['prediction'])
+    results["residuals"] = Y_test - results["prediction"]
 
     if use_split:
-        results['residuals-split'] = (Y_test - results['prediction-split'])
+        results["residuals-split"] = Y_test - results["prediction-split"]
 
     # Move to CPU and convert to numpy
     results = {k: np.asarray(backend.to_cpu(v)) for k, v in results.items()}

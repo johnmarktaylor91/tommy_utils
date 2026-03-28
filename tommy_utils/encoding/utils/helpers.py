@@ -1,10 +1,12 @@
 """Utility functions for encoding models."""
 
-import json
 import itertools
+import json
+from operator import itemgetter
+
 import numpy as np
 import pandas as pd
-from operator import itemgetter
+
 from ...config.models import ENCODING_FEATURES
 
 
@@ -22,10 +24,10 @@ def get_modality_features(modality):
         List of available feature extractor names
     """
     modality_map = {
-        'audiovisual': ['visual', 'audio', 'language', 'multimodal'],
-        'audio': ['audio', 'language'],
-        'text': ['language'],
-        'visual': ['visual']
+        "audiovisual": ["visual", "audio", "language", "multimodal"],
+        "audio": ["audio", "language"],
+        "text": ["language"],
+        "visual": ["visual"],
     }
 
     items = modality_map.get(modality, [])
@@ -56,27 +58,30 @@ def load_gentle_transcript(transcript_fn, start_offset=None):
     with open(transcript_fn) as f:
         data = json.load(f)
 
-    transcript = data['transcript']
-    df_transcript = pd.json_normalize(data['words'])
+    transcript = data["transcript"]
+    df_transcript = pd.json_normalize(data["words"])
 
     for i, row in df_transcript.iterrows():
         # get the punctuation of the current row
-        if i+1 < len(df_transcript):
-            start_punc, end_punc = row['endOffset'], df_transcript.loc[i+1, 'startOffset']
+        if i + 1 < len(df_transcript):
+            start_punc, end_punc = (
+                row["endOffset"],
+                df_transcript.loc[i + 1, "startOffset"],
+            )
             word_punctuation = transcript[start_punc:end_punc]
         else:
-            word_punctuation = transcript[row['endOffset']:]
+            word_punctuation = transcript[row["endOffset"] :]
 
-        df_transcript.loc[i, 'punctuation'] = word_punctuation
+        df_transcript.loc[i, "punctuation"] = word_punctuation
 
     # Interpolate missing times
-    df_transcript['start'] = df_transcript['start'].interpolate()
-    df_transcript['word'] = df_transcript.word.str.lower()
+    df_transcript["start"] = df_transcript["start"].interpolate()
+    df_transcript["word"] = df_transcript.word.str.lower()
 
     # Apply time offset if provided
     if start_offset:
-        df_transcript['start'] -= start_offset
-        df_transcript['end'] -= start_offset
+        df_transcript["start"] -= start_offset
+        df_transcript["end"] -= start_offset
 
     return df_transcript
 
@@ -140,7 +145,7 @@ def load_banded_features(fns, feature_names):
     return create_banded_features(features, feature_names)
 
 
-def get_concatenated_data(data, indices, precision='float32'):
+def get_concatenated_data(data, indices, precision="float32"):
     """Concatenate data from specified indices.
 
     Parameters
@@ -158,13 +163,11 @@ def get_concatenated_data(data, indices, precision='float32'):
         Concatenated and cleaned data
     """
     if len(indices) > 1:
-        data_split = np.concatenate(
-            itemgetter(*indices)(data), axis=0
-        ).astype(precision)
+        data_split = np.concatenate(itemgetter(*indices)(data), axis=0).astype(
+            precision
+        )
     else:
-        data_split = np.stack(
-            itemgetter(*indices)(data), axis=0
-        ).astype(precision)
+        data_split = np.stack(itemgetter(*indices)(data), axis=0).astype(precision)
 
     # Convert nan to num
     data_split = np.nan_to_num(data_split)
@@ -175,8 +178,9 @@ def get_concatenated_data(data, indices, precision='float32'):
     return data_split
 
 
-def get_train_test_splits(x, y, train_indices, test_indices,
-                          precision='float32', group_level=False):
+def get_train_test_splits(
+    x, y, train_indices, test_indices, precision="float32", group_level=False
+):
     """Get train and test data splits.
 
     Parameters
@@ -201,7 +205,7 @@ def get_train_test_splits(x, y, train_indices, test_indices,
     """
     # Get train data
     if group_level:
-        assert (len(x) == 1)
+        assert len(x) == 1
         X_train = get_concatenated_data(x, [0], precision)
         X_test = get_concatenated_data(x, [0], precision)
     else:
@@ -242,19 +246,21 @@ def lanczosinterp2D(data, oldtime, newtime, window=3, cutoff_mult=1.0, rectify=F
         Interpolated data at new time points
     """
     # Calculate cutoff frequency from target sampling rate
-    cutoff = 1/np.mean(np.diff(newtime)) * cutoff_mult
+    cutoff = 1 / np.mean(np.diff(newtime)) * cutoff_mult
 
     # Build sinc interpolation matrix
     sincmat = np.zeros((len(newtime), len(oldtime)))
     for ndi in range(len(newtime)):
-        sincmat[ndi,:] = lanczosfun(cutoff, newtime[ndi]-oldtime, window)
+        sincmat[ndi, :] = lanczosfun(cutoff, newtime[ndi] - oldtime, window)
 
     if rectify:
         # Interpolate positive and negative components separately
-        newdata = np.hstack([
-            np.dot(sincmat, np.clip(data, -np.inf, 0)),
-            np.dot(sincmat, np.clip(data, 0, np.inf))
-        ])
+        newdata = np.hstack(
+            [
+                np.dot(sincmat, np.clip(data, -np.inf, 0)),
+                np.dot(sincmat, np.clip(data, 0, np.inf)),
+            ]
+        )
     else:
         newdata = np.dot(sincmat, data)
 
@@ -279,9 +285,9 @@ def lanczosfun(cutoff, t, window=3):
         Lanczos function values
     """
     t = t * cutoff
-    val = window * np.sin(np.pi*t) * np.sin(np.pi*t/window) / (np.pi**2 * t**2)
-    val[t==0] = 1.0
-    val[np.abs(t)>window] = 0.0
+    val = window * np.sin(np.pi * t) * np.sin(np.pi * t / window) / (np.pi**2 * t**2)
+    val[t == 0] = 1.0
+    val[np.abs(t) > window] = 0.0
     return val
 
 
@@ -299,8 +305,9 @@ def get_device(device=None):
         Device to use for computation
     """
     import torch
+
     if device is None:
-        device = 'cuda' if torch.cuda.is_available() else 'cpu'
+        device = "cuda" if torch.cuda.is_available() else "cpu"
     return torch.device(device)
 
 
@@ -322,7 +329,12 @@ def chunk_video_clips(decoder, batch_size, trim=None):
         Batched frames
     """
     import torch
-    idxs = (i for i in range(trim[0], trim[1])) if trim else (i for i in range(len(decoder)))
+
+    idxs = (
+        (i for i in range(trim[0], trim[1]))
+        if trim
+        else (i for i in range(len(decoder)))
+    )
     while True:
         sl = list(itertools.islice(idxs, batch_size))
         if not sl:

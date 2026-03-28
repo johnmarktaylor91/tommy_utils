@@ -8,15 +8,16 @@ This module provides functions for:
 - P-value calculation from null distributions
 """
 
+from typing import Callable, List, Optional
+
 import numpy as np
 from scipy import stats
 from statsmodels.stats.multitest import multipletests
-from typing import List, Optional, Callable
-
 
 ############################
 #### TRANSFORMATIONS #######
 ############################
+
 
 def log_odds(x: np.ndarray) -> np.ndarray:
     """Compute log-odds transformation.
@@ -52,13 +53,14 @@ def ztransform_mean(dss: List[np.ndarray]) -> np.ndarray:
     """
     dss = np.stack(dss)
     return np.tanh(np.mean([np.arctanh(ds) for ds in dss], axis=0))
-    
+
+
 ############################
 #### BRAINIAK FUNCTIONS ####
 ############################
 
-def array_correlation(x: np.ndarray, y: np.ndarray, axis: int = 0) -> np.ndarray:
 
+def array_correlation(x: np.ndarray, y: np.ndarray, axis: int = 0) -> np.ndarray:
     """Column- or row-wise Pearson correlation between two arrays
 
     Computes sample Pearson correlation between two 1D or 2D arrays (e.g.,
@@ -112,8 +114,7 @@ def array_correlation(x: np.ndarray, y: np.ndarray, axis: int = 0) -> np.ndarray
     numerator = np.sum(x_demean * y_demean, axis=0)
 
     # Compute sum squared error
-    denominator = np.sqrt(np.sum(x_demean ** 2, axis=0) *
-                          np.sum(y_demean ** 2, axis=0))
+    denominator = np.sqrt(np.sum(x_demean**2, axis=0) * np.sum(y_demean**2, axis=0))
 
     # Handle potential division by zero
     denominator = np.where(denominator == 0, np.inf, denominator)
@@ -121,8 +122,9 @@ def array_correlation(x: np.ndarray, y: np.ndarray, axis: int = 0) -> np.ndarray
     return numerator / denominator
 
 
-def partial_correlation(X: np.ndarray, Y: np.ndarray, Z: np.ndarray,
-                        axis: int = 0) -> np.ndarray:
+def partial_correlation(
+    X: np.ndarray, Y: np.ndarray, Z: np.ndarray, axis: int = 0
+) -> np.ndarray:
     """Partial correlation between X and Y, controlling for Z.
 
     Measures the linear relationship between X and Y after removing the
@@ -157,8 +159,9 @@ def partial_correlation(X: np.ndarray, Y: np.ndarray, Z: np.ndarray,
     #         after partialling out Z. sqrt(1 - r^2) is the fraction of variance
     #         in each signal NOT explained by Z.
     #         np.maximum(..., 0) guards against tiny negative values from float arithmetic.
-    denominator = (np.sqrt(np.maximum(1.0 - rxz**2, 0.0)) *
-                   np.sqrt(np.maximum(1.0 - ryz**2, 0.0)))
+    denominator = np.sqrt(np.maximum(1.0 - rxz**2, 0.0)) * np.sqrt(
+        np.maximum(1.0 - ryz**2, 0.0)
+    )
 
     # Step 4: guard against division by zero, which occurs when X or Y is
     #         perfectly predicted by Z (r^2 == 1). Set those voxels to NaN via inf.
@@ -167,8 +170,9 @@ def partial_correlation(X: np.ndarray, Y: np.ndarray, Z: np.ndarray,
     return numerator / denominator
 
 
-def semi_partial_correlation(X: np.ndarray, Y: np.ndarray, Z: np.ndarray,
-                             axis: int = 0) -> np.ndarray:
+def semi_partial_correlation(
+    X: np.ndarray, Y: np.ndarray, Z: np.ndarray, axis: int = 0
+) -> np.ndarray:
     """Semi-partial correlation between X and Y, controlling Z in X only.
 
     Removes the linear effect of Z from X but leaves Y untouched.
@@ -218,11 +222,14 @@ def semi_partial_correlation(X: np.ndarray, Y: np.ndarray, Z: np.ndarray,
 ##### PERMUTATION FUNCTIONS ######
 ##################################
 
-def make_random_indices(n_items: int, n_perms: int, method: str = 'choice', max_random_seed: int = 2**32-1) -> List[np.ndarray]:
-    
+
+def make_random_indices(
+    n_items: int, n_perms: int, method: str = "choice", max_random_seed: int = 2**32 - 1
+) -> List[np.ndarray]:
+
     random_state = None
     random_idxs = []
-    
+
     for i in range(n_perms):
         if isinstance(random_state, np.random.RandomState):
             prng = random_state
@@ -230,26 +237,34 @@ def make_random_indices(n_items: int, n_perms: int, method: str = 'choice', max_
             prng = np.random.RandomState(random_state)
 
         # get the permuted indices
-        if method == 'permutation':
+        if method == "permutation":
             perm_idxs = prng.permutation(n_items)
-        elif method == 'choice':
+        elif method == "choice":
             perm_idxs = prng.choice(np.arange(n_items), replace=True)
-        elif method == 'swap':
+        elif method == "swap":
             n_swaps = prng.choice(n_items)
             perm_idxs = prng.choice(n_items, n_swaps, replace=False)
         else:
-            raise ValueError("Permutation methods must be one of: 'choice', 'permutation', or 'swap'")
+            raise ValueError(
+                "Permutation methods must be one of: 'choice', 'permutation', or 'swap'"
+            )
 
         random_idxs.append(perm_idxs)
 
-        #randomly select another random_state for next time
+        # randomly select another random_state for next time
         random_state = np.random.RandomState(prng.randint(0, max_random_seed))
-        
+
     return random_idxs
 
-def block_permutation_test(true: np.ndarray, pred: np.ndarray, metric: Callable,
-                          block_size: int = 10, n_perms: int = 1000,
-                          padding: bool = True) -> np.ndarray:
+
+def block_permutation_test(
+    true: np.ndarray,
+    pred: np.ndarray,
+    metric: Callable,
+    block_size: int = 10,
+    n_perms: int = 1000,
+    padding: bool = True,
+) -> np.ndarray:
     """Perform block permutation test of model predictions.
 
     This test preserves temporal autocorrelation by permuting blocks of timepoints
@@ -289,14 +304,15 @@ def block_permutation_test(true: np.ndarray, pred: np.ndarray, metric: Callable,
         pred = np.vstack([pred, padding_array])
     elif not padding and mod:
         raise ValueError(
-            f'Supplied array of size {true.shape} needs to be evenly divisible '
-            f'by block_size {block_size}'
+            f"Supplied array of size {true.shape} needs to be evenly divisible "
+            f"by block_size {block_size}"
         )
 
     # Set the number of blocks and generate permutation indices
     n_blocks = int(true.shape[0] / block_size)
-    perm_idxs = make_random_indices(n_items=n_blocks, n_perms=n_perms,
-                                    method='permutation')
+    perm_idxs = make_random_indices(
+        n_items=n_blocks, n_perms=n_perms, method="permutation"
+    )
 
     # Decompose into blocks
     block_true = np.dstack(np.vsplit(true, n_blocks)).transpose((2, 0, 1))
@@ -305,14 +321,16 @@ def block_permutation_test(true: np.ndarray, pred: np.ndarray, metric: Callable,
     for i, perm in enumerate(perm_idxs):
         result = metric(np.vstack(block_true[perm, ...]), pred)
         permutations.append(result)
-        print(f'Finished {i+1}/{n_perms}', flush=True)
+        print(f"Finished {i+1}/{n_perms}", flush=True)
 
     permutations = np.stack(permutations)
 
     return permutations
 
-def timeshift_permutation_test(true: np.ndarray, pred: np.ndarray, metric: Callable,
-                              n_perms: int = 1000) -> np.ndarray:
+
+def timeshift_permutation_test(
+    true: np.ndarray, pred: np.ndarray, metric: Callable, n_perms: int = 1000
+) -> np.ndarray:
     """Perform timeshift permutation test.
 
     Randomly shifts the true timeseries by a variable amount and compares to predictions.
@@ -335,7 +353,7 @@ def timeshift_permutation_test(true: np.ndarray, pred: np.ndarray, metric: Calla
         Permutation distribution of shape (n_perms, n_features)
     """
     n_items = int(true.shape[0])
-    shift_idxs = make_random_indices(n_items=n_items, n_perms=n_perms, method='choice')
+    shift_idxs = make_random_indices(n_items=n_items, n_perms=n_perms, method="choice")
 
     permutations = []
     for i, shift in enumerate(shift_idxs):
@@ -343,7 +361,7 @@ def timeshift_permutation_test(true: np.ndarray, pred: np.ndarray, metric: Calla
         shifted = np.concatenate((true[-shift:, :], true[:-shift, :]))
         result = metric(shifted, pred)
         permutations.append(result)
-        print(f'Finished {i+1}/{n_perms}', flush=True)
+        print(f"Finished {i+1}/{n_perms}", flush=True)
 
     permutations = np.stack(permutations)
 
@@ -354,9 +372,15 @@ def timeshift_permutation_test(true: np.ndarray, pred: np.ndarray, metric: Calla
 ##### SIGNIFICANCE FUNCTIONS #####
 ##################################
 
-def p_from_null(observed: np.ndarray, distribution: np.ndarray, side: str = 'two-sided',
-               exact: bool = False, mult_comp_method: Optional[str] = None,
-               axis: Optional[int] = None) -> tuple:
+
+def p_from_null(
+    observed: np.ndarray,
+    distribution: np.ndarray,
+    side: str = "two-sided",
+    exact: bool = False,
+    mult_comp_method: Optional[str] = None,
+    axis: Optional[int] = None,
+) -> tuple:
     """Compute p-values and z-scores from null distribution.
 
     Returns the p-value for an observed test statistic given a null
@@ -403,20 +427,21 @@ def p_from_null(observed: np.ndarray, distribution: np.ndarray, side: str = 'two
        https://doi.org/10.2202/1544-6115.1585
     """
 
-    if side not in ('two-sided', 'left', 'right'):
-        raise ValueError("The value for 'side' must be either "
-                         "'two-sided', 'left', or 'right', got {0}".
-                         format(side))
+    if side not in ("two-sided", "left", "right"):
+        raise ValueError(
+            "The value for 'side' must be either "
+            "'two-sided', 'left', or 'right', got {0}".format(side)
+        )
 
     n_samples = len(distribution)
-    
-    if side == 'two-sided':
+
+    if side == "two-sided":
         # Numerator for two-sided test
         numerator = np.sum(np.abs(distribution) >= np.abs(observed), axis=axis)
-    elif side == 'left':
+    elif side == "left":
         # Numerator for one-sided test in left tail
         numerator = np.sum(distribution <= observed, axis=axis)
-    elif side == 'right':
+    elif side == "right":
         # Numerator for one-sided test in right tail
         numerator = np.sum(distribution >= observed, axis=axis)
 
@@ -431,17 +456,18 @@ def p_from_null(observed: np.ndarray, distribution: np.ndarray, side: str = 'two
 
     if mult_comp_method:
         p = multipletests(p, method=mult_comp_method)[1]
-    
+
     zvals = (observed.mean(axis) - distribution.mean(axis)) / distribution.std(axis)
-    
+
     return zvals, p
+
 
 def pvalue_threshold(observed, p_values, alpha=0.05):
 
     observed_flat, p_flat = observed.flatten(), p_values.flatten()
 
     if np.argwhere(p_flat >= alpha).any():
-         observed_flat[np.argwhere(p_flat >= alpha)] = np.nan
+        observed_flat[np.argwhere(p_flat >= alpha)] = np.nan
 
     observed = observed_flat.reshape(observed.shape)
 
