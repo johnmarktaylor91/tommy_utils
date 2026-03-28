@@ -28,6 +28,8 @@ from sklearn.model_selection import check_cv
 # Evaluation
 from .evaluation import (
     get_all_banded_metrics,
+    get_primal_weights,
+    rescale_primal_weights,
     BANDED_RIDGE_MODELS,
     KERNEL_RIDGE_MODELS
 )
@@ -53,6 +55,8 @@ __all__ = [
     'check_cv',
     # Evaluation
     'get_all_banded_metrics',
+    'get_primal_weights',
+    'rescale_primal_weights',
     'BANDED_RIDGE_MODELS',
     'KERNEL_RIDGE_MODELS',
     # I/O

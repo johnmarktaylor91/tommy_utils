@@ -120,6 +120,100 @@ def array_correlation(x: np.ndarray, y: np.ndarray, axis: int = 0) -> np.ndarray
 
     return numerator / denominator
 
+
+def partial_correlation(X: np.ndarray, Y: np.ndarray, Z: np.ndarray,
+                        axis: int = 0) -> np.ndarray:
+    """Partial correlation between X and Y, controlling for Z.
+
+    Measures the linear relationship between X and Y after removing the
+    shared variance each has with Z. In the ISC context:
+      X = focal subject's raw BOLD
+      Y = LOO-mean of other subjects' raw BOLD
+      Z = group-level encoding model prediction (Y_pred)
+
+    Formula: r_XY.Z = (r_XY - r_XZ * r_YZ) / sqrt((1-r_XZ^2)(1-r_YZ^2))
+
+    Parameters
+    ----------
+    X : np.ndarray, shape (n_TRs, n_voxels)
+    Y : np.ndarray, shape (n_TRs, n_voxels)
+    Z : np.ndarray, shape (n_TRs, n_voxels)  — covariate to control for
+    axis : int, default 0
+
+    Returns
+    -------
+    r_partial : np.ndarray, shape (n_voxels,)
+    """
+    # Step 1: compute the three pairwise Pearson correlations
+    rxy = array_correlation(X, Y, axis=axis)  # ISC: subject vs LOO-mean
+    rxz = array_correlation(X, Z, axis=axis)  # subject's correlation with Y_pred
+    ryz = array_correlation(Y, Z, axis=axis)  # LOO-mean's correlation with Y_pred
+
+    # Step 2: numerator = raw ISC minus the product of how much each signal
+    #         correlates with the covariate (i.e. subtract the shared-Z component)
+    numerator = rxy - rxz * ryz
+
+    # Step 3: denominator = geometric mean of the residual variances of X and Y
+    #         after partialling out Z. sqrt(1 - r^2) is the fraction of variance
+    #         in each signal NOT explained by Z.
+    #         np.maximum(..., 0) guards against tiny negative values from float arithmetic.
+    denominator = (np.sqrt(np.maximum(1.0 - rxz**2, 0.0)) *
+                   np.sqrt(np.maximum(1.0 - ryz**2, 0.0)))
+
+    # Step 4: guard against division by zero, which occurs when X or Y is
+    #         perfectly predicted by Z (r^2 == 1). Set those voxels to NaN via inf.
+    denominator = np.where(denominator == 0, np.inf, denominator)
+
+    return numerator / denominator
+
+
+def semi_partial_correlation(X: np.ndarray, Y: np.ndarray, Z: np.ndarray,
+                             axis: int = 0) -> np.ndarray:
+    """Semi-partial correlation between X and Y, controlling Z in X only.
+
+    Removes the linear effect of Z from X but leaves Y untouched.
+    The result lives on the same scale as corr(X, Y), so the difference
+    corr(X, Y) - semi_partial_corr(X, Y, Z) is directly interpretable
+    as the ISC decline attributable to Z.
+
+    In the ISC context:
+      X = focal subject's raw BOLD
+      Y = LOO-mean of other subjects' raw BOLD  (untouched)
+      Z = group-level encoding model prediction (Y_pred)
+
+    Formula: r_X(Y.Z) = (r_XY - r_XZ * r_YZ) / sqrt(1 - r_XZ^2)
+
+    Compared to partial correlation, this drops the sqrt(1 - r_YZ^2) term
+    from the denominator because Y is not residualized. This preserves
+    the original LOO-mean reference scale, so:
+      ISC_decline = r_XY - semi_partial  (directly interpretable)
+
+    Parameters
+    ----------
+    X : np.ndarray, shape (n_TRs, n_voxels)
+        Focal subject's BOLD signal.
+    Y : np.ndarray, shape (n_TRs, n_voxels)
+        LOO-mean BOLD signal (left untouched).
+    Z : np.ndarray, shape (n_TRs, n_voxels)
+        Covariate to remove from X only (e.g., Y_pred).
+    axis : int, default 0
+        Time axis along which to compute correlations.
+
+    Returns
+    -------
+    r_semipartial : np.ndarray, shape (n_voxels,)
+    """
+    rxy = array_correlation(X, Y, axis=axis)
+    rxz = array_correlation(X, Z, axis=axis)
+    ryz = array_correlation(Y, Z, axis=axis)
+
+    numerator = rxy - rxz * ryz
+    denominator = np.sqrt(np.maximum(1.0 - rxz**2, 0.0))
+    denominator = np.where(denominator == 0, np.inf, denominator)
+
+    return numerator / denominator
+
+
 ##################################
 ##### PERMUTATION FUNCTIONS ######
 ##################################

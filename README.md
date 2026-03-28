@@ -66,13 +66,16 @@ p_values = p_from_null(observed, null_dist)
 tommy_utils/
 ├── config/              # Configuration (models, paths)
 ├── encoding/            # Encoding models and feature extraction
+│   ├── decomposition.py # SVD-based low-rank analysis (experimental)
 │   ├── features/        # Vision, audio, language features
 │   ├── solvers/         # Custom ridge regression solvers
 │   └── utils/           # Cross-validation, evaluation, I/O
 ├── fmri/                # fMRI tools (atlases, preprocessing)
+│   └── atlas.py         # Atlas loading + geodesic distance utilities (gdist)
 ├── nlp/                 # NLP and transformer models
 ├── visualization/       # Brain and statistical plotting
-└── stats.py             # Statistical testing
+├── stats.py             # Statistical testing
+└── decomp.py            # General decomposition utilities
 ```
 
 ---
@@ -125,7 +128,9 @@ from tommy_utils.stats import (
     block_permutation_test,     # Permutation testing
     timeshift_permutation_test, # Time-shift permutations
     p_from_null,                # P-value calculation
-    array_correlation           # Fast correlation
+    array_correlation,          # Fast correlation
+    partial_correlation,        # Partial correlation controlling for Z
+    semi_partial_correlation,   # Semi-partial correlation
 )
 ```
 
@@ -135,9 +140,25 @@ Tools for working with fMRI data:
 
 ```python
 from tommy_utils.fmri import (
-    atlas,         # Brain atlas loading
+    atlas,         # Brain atlas loading + geodesic distance utilities
     afni,          # AFNI regressor creation
     fmriprep       # fMRIPrep confound extraction
+)
+```
+
+#### Geodesic Distance (gdist)
+
+`atlas.py` includes functions for computing geodesic distances on cortical surfaces.
+Requires optional dependency: `pip install gdist`
+
+```python
+from tommy_utils.fmri.atlas import (
+    get_surface_coordinates,       # Load fsaverage vertex coordinates
+    get_seed_vertices_from_atlas,  # Get seed vertices for a named region
+    compute_geodesic_distance,     # Exact geodesic distance from seed vertices
+    create_voronoi_zones,          # Spatially contiguous Voronoi parcellation
+    create_geodesic_bins,          # Distance-ordered spatial bins
+    data_to_parcel_geodesic,       # Aggregate vertex data into geodesic bins
 )
 ```
 
@@ -163,6 +184,14 @@ This version includes a major refactoring for better modularity:
 4. **Organized encoding utilities** (helpers, validation, evaluation, io)
 
 See [COMPLETE_REFACTORING_SUMMARY.md](COMPLETE_REFACTORING_SUMMARY.md) for full details.
+
+### Recent Additions
+
+- **Geodesic distance functions** (`fmri.atlas`) — `compute_geodesic_distance`, `create_voronoi_zones`, `create_geodesic_bins`, `data_to_parcel_geodesic` for cortical surface distance analysis using `gdist`
+- **`encoding.decomposition`** *(experimental)* — SVD-based low-rank analysis of encoding model outputs (`compute_svd_normalized`, `reconstruct_rank_k`, `compute_richness_metrics`)
+- **`stats.partial_correlation` / `semi_partial_correlation`** — partial and semi-partial correlation utilities
+- **`encoding.pipeline.refine_encoding_model`** — gradient-descent refinement of MultipleKernelRidgeCV models
+- **`encoding.utils.evaluation.get_primal_weights` / `rescale_primal_weights`** — extract and rescale primal regression weights
 
 ---
 
@@ -242,7 +271,11 @@ print(f"Significant voxels: {(p_values < 0.05).sum()}")
 ### Running Tests
 
 ```bash
-# Test imports
+# Run the full test suite
+conda activate dark_matter
+python -m pytest tests/ -v
+
+# Test imports only
 python -c "import tommy_utils; print(tommy_utils.__version__)"
 
 # Test all modules
@@ -255,7 +288,10 @@ python -c "from tommy_utils import config, encoding, fmri, nlp, visualization, s
 # Format
 black tommy_utils/
 
-# Lint
+# Lint (ruff)
+ruff check tommy_utils/ tests/
+
+# Legacy lint
 flake8 tommy_utils/
 ```
 
@@ -294,4 +330,4 @@ Contributions welcome! Please:
 
 ---
 
-**Version:** 0.2.0 | **Updated:** 2025-01-06
+**Version:** 0.2.1 | **Updated:** 2026-03-28

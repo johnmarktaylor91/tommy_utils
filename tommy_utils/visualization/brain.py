@@ -21,7 +21,7 @@ from neuromaps.transforms import mni152_to_fslr, mni152_to_fsaverage, mni152_to_
 from neuromaps.datasets import fetch_fslr, fetch_fsaverage, fetch_civet
 from collections import defaultdict
 
-from ._helpers import fetch_surface, transform_volume_to_surface, save_and_close_figure, VALID_DENSITIES
+from ._helpers import fetch_surface, transform_volume_to_surface, save_and_close_figure, VALID_DENSITIES, _SURF_TO_SURF_FUNCS
 
 
 def plot_brain_volume(ds, vmax, title, cmap, out_fn=None):
@@ -198,7 +198,7 @@ def plot_brain_values(ds, title, vmax, surf_mesh='fsaverage5', views=['lateral',
     save_and_close_figure(plt, out_fn, transparent=True, dpi=300)
 
 
-def make_layers_dict(data, cmap, alpha=0.75, label=None, color_range=None, cbar=True):
+def make_layers_dict(data, cmap, alpha=0.75, label=None, color_range=None, cbar=True, zero_transparent=True):
     """
     Create a dictionary for surfplot layer configuration.
 
@@ -229,6 +229,7 @@ def make_layers_dict(data, cmap, alpha=0.75, label=None, color_range=None, cbar=
     d['label'] = label
     d['color_range'] = color_range
     d['cbar'] = cbar
+    d['zero_transparent'] = zero_transparent
 
     return d
 
@@ -363,6 +364,76 @@ def numpy_to_surface(ds, surf_type='fsaverage', map_type='inflated', target_dens
     return surfs, data
 
 
+def resample_surface(data, src_surf, tgt_surf, tgt_density, map_type='inflated', method='linear'):
+    """
+    Resample surface data from one surface space to another.
+
+    Parameters
+    ----------
+    data : numpy.ndarray or tuple of nibabel.gifti.GiftiImage
+        Surface data. If numpy array, assumed to be concatenated LH+RH
+        (split at midpoint). If tuple, should be (lh_gifti, rh_gifti).
+    src_surf : str
+        Source surface type ('fsaverage', 'fslr', or 'civet')
+    tgt_surf : str
+        Target surface type ('fsaverage', 'fslr', or 'civet')
+    tgt_density : str
+        Target mesh density (e.g. '32k', '41k')
+    map_type : str, default='inflated'
+        Type of surface map
+    method : str, default='linear'
+        Interpolation method ('linear' or 'nearest')
+
+    Returns
+    -------
+    tuple
+        (surfaces, data) where surfaces are mesh files and data is dict
+        with 'left'/'right' hemisphere GiftiImage objects
+    """
+    valid_surfs = list(VALID_DENSITIES.keys())
+    if src_surf not in valid_surfs:
+        raise ValueError(f"Unknown src_surf: '{src_surf}'. Valid options: {valid_surfs}")
+    if tgt_surf not in valid_surfs:
+        raise ValueError(f"Unknown tgt_surf: '{tgt_surf}'. Valid options: {valid_surfs}")
+
+    valid_densities = VALID_DENSITIES[tgt_surf]
+    if tgt_density not in valid_densities:
+        raise ValueError(
+            f"Invalid tgt_density '{tgt_density}' for '{tgt_surf}'. "
+            f"Valid options: {valid_densities}"
+        )
+
+    key = (src_surf, tgt_surf)
+    if key not in _SURF_TO_SURF_FUNCS:
+        raise ValueError(f"No registered transform for {key}.")
+
+    if isinstance(data, np.ndarray):
+        data = data.astype('float32')
+        hemis = np.split(data, 2)
+        gifti_images = []
+        for hemi in hemis:
+            surf = nib.gifti.GiftiImage()
+            surf_array = nib.gifti.GiftiDataArray(
+                hemi.squeeze(), intent='NIFTI_INTENT_SHAPE', datatype='NIFTI_TYPE_FLOAT32'
+            )
+            surf.add_gifti_data_array(surf_array)
+            gifti_images.append(surf)
+        data = tuple(gifti_images)
+    elif not (isinstance(data, tuple) and len(data) == 2):
+        raise TypeError(
+            "data must be a numpy.ndarray (concatenated LH+RH) "
+            "or a two-element tuple of GiftiImage objects."
+        )
+
+    data_lh, data_rh = _SURF_TO_SURF_FUNCS[key](data, target_density=tgt_density, method=method)
+
+    surfaces = fetch_surface(tgt_surf, tgt_density)
+    surfs = surfaces[map_type]
+    data = {'left': data_lh, 'right': data_rh}
+
+    return surfs, data
+
+
 def plot_surf_data(surfs, layers_info, surf_type='fslr', views=['lateral', 'medial'], zoom=1.35, brightness=0.8, scale=(10,10),
     surf_alpha=1, add_depth=False, embed_nb=False, colorbar=True, cbar_loc=None, title=None, out_fn=None):
     """
@@ -423,7 +494,8 @@ def plot_surf_data(surfs, layers_info, surf_type='fslr', views=['lateral', 'medi
                     cbar_label=layer['label'],
                     alpha=layer['alpha'],
                     color_range=layer['color_range'],
-                    cbar=layer['cbar']
+                    cbar=layer['cbar'],
+                    zero_transparent=layer.get('zero_transparent', True)
                      )
 
     if cbar_loc == 'right':

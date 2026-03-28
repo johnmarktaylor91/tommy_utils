@@ -88,6 +88,9 @@ dependencies:
     - clarifai
     - tensorflow==2.15.* # required for pliers, version pin required for Keras 2.XX compatibility
 
+    # Geodesic distance on cortical surfaces
+    - gdist          # geodesic distance on cortical surfaces (C++ library)
+
     # Misc Packagesconda
     - mergedeep
     - opencv-python

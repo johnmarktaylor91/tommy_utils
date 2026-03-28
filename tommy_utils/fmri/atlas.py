@@ -18,7 +18,7 @@ from ..config.paths import get_atlas_dir
 # Get the data directory from centralized config
 DATA_DIR = str(get_atlas_dir())
 
-# Constants
+
 ATLAS_REGIONS = {
     'glasser': {
         'sensory_auditory': ['Early auditory', 'A4', 'A5'],
@@ -88,11 +88,11 @@ def load_combined_atlas(target_density='41k', prob_threshold=0.3, overlap_thresh
 
     # Step 4: Prepare atlases for combination
     # Order matters for the combination process
-    atlas_names = ['visual'] + ['glasser'] + fedorenko_atlases
+    atlas_names = ['visual'] + ['auditory'] + fedorenko_atlases
     all_atlases = [visual_atlas] + [glasser] + all_atlases
     labels = [visual_labels] + [glasser_labels] + labels
 
-    atlas_priority = ['ToM', 'MD', 'language', 'visual', 'glasser']
+    atlas_priority = ['ToM', 'MD', 'language', 'visual', 'auditory']
     # Step 5: Combine atlases with priority order
     # Priority determines which atlas takes precedence in overlapping regions
     # Higher priority atlases (earlier in list) override lower priority ones
@@ -105,6 +105,86 @@ def load_combined_atlas(target_density='41k', prob_threshold=0.3, overlap_thresh
     )
 
     return combined_atlas, combined_labels
+
+
+def load_atlas_set(atlases, target_density='41k', prob_threshold=0.3,
+                   overlap_threshold=0.5, atlas_priority=None):
+    """Load and combine a user-specified set of atlases.
+
+    A flexible alternative to load_combined_atlas that lets callers choose
+    which atlases to include and explicitly control the priority order.
+
+    Parameters
+    ----------
+    atlases : list of str
+        Which atlases to include. Supported values:
+          'visual'   — NSD streams visual regions
+          'MD'       — Fedorenko MD network
+          'language' — Fedorenko language network
+          'ToM'      — Fedorenko ToM network
+          'auditory' — Glasser auditory regions (Early auditory, A4, A5)
+    target_density : str
+        Target surface density (default: '41k').
+    prob_threshold : float
+        Probability threshold for Fedorenko atlas thresholding (default: 0.3).
+    overlap_threshold : float
+        Threshold for considering regions as overlapping (default: 0.5).
+    atlas_priority : list or None
+        Explicit priority order, e.g. ['visual', 'MD'] means visual wins
+        overlapping voxels over MD. If None, uses input order of atlases.
+
+    Returns
+    -------
+    combined_atlas : np.ndarray
+    combined_labels : pd.DataFrame
+        Columns: Parcel Index, Area Name, Aggregate Label, Overlapping Regions.
+        Visual regions have Aggregate Label set to their shorthand name
+        (e.g. 'early', 'midventral', 'ventral', 'midlateral', 'lateral',
+        'midparietal', 'parietal').
+    """
+    _FEDORENKO = {'MD', 'language', 'ToM'}
+    atlas_list, atlas_names, atlas_labels = [], [], []
+
+    for name in atlases:
+        if name == 'visual':
+            data, labels = load_visual_rois(
+                atlas_type='nsd_streams', target_density=target_density, data_dir=DATA_DIR
+            )
+        elif name in _FEDORENKO:
+            data, labels = load_fedorenko_atlas(
+                atlas_type=name, target_density=target_density,
+                return_type='thresholded', prob_threshold=prob_threshold
+            )
+        elif name == 'auditory':
+            data, labels = load_glasser_atlas(
+                atlas_format='surface', target_density=target_density,
+                data_dir=DATA_DIR, regions=['Early auditory', 'A4', 'A5']
+            )
+        else:
+            raise ValueError(
+                f"Unknown atlas: {name!r}. "
+                f"Choose from {{'visual', 'MD', 'language', 'ToM', 'auditory'}}"
+            )
+        atlas_list.append(data)
+        atlas_names.append(name)
+        atlas_labels.append(labels)
+
+    combined_atlas, combined_labels = combine_atlases(
+        atlas_list,
+        atlas_names=atlas_names,
+        atlas_labels=atlas_labels,
+        overlap_threshold=overlap_threshold,
+        atlas_priority=atlas_priority
+    )
+
+    # Promote visual shorthands: set Aggregate Label = Area Name for visual parcels
+    if 'visual' in atlases:
+        visual_mask = combined_labels['Aggregate Label'] == 'visual'
+        combined_labels.loc[visual_mask, 'Aggregate Label'] = \
+            combined_labels.loc[visual_mask, 'Area Name']
+
+    return combined_atlas, combined_labels
+
 
 # Helper Functions
 def _get_region_label(label_df, label, atlas_name):
@@ -681,6 +761,443 @@ def data_to_parcel(data, atlas, labels, mask=None, coverage_threshold=0.5, avera
             })
 
     return pd.DataFrame(parcel_data)
+
+def get_surface_coordinates(target_density='10k', surface='pial'):
+    """Load fsaverage vertex coordinates for both hemispheres concatenated (LH then RH).
+
+    Args:
+        target_density (str): Surface density. One of '3k', '10k', '41k', '164k'. Default '10k'.
+        surface (str): Surface geometry to load. Available: 'white', 'pial', 'inflated',
+            'sphere', 'medial', 'sulc', 'vaavg'. Default 'pial' (anatomically correct
+            coordinates; 'inflated' distorts spatial positions for visualization).
+
+    Returns:
+        numpy.ndarray: shape (n_total_verts, 3) in RAS space.
+            Column 0 = X (left–right), Column 1 = Y (posterior–anterior),
+            Column 2 = Z (inferior–superior). Negative Y = posterior, positive Y = anterior.
+            For 10k density: shape is (20484, 3).
+    """
+    from neuromaps.datasets import fetch_fsaverage
+    surfaces = fetch_fsaverage(density=target_density)
+    if surface not in surfaces:
+        raise ValueError(f"Surface '{surface}' not found. Available: {list(surfaces.keys())}")
+    lh_coords = nib.load(surfaces[surface][0]).darrays[0].data  # (n_verts_lh, 3)
+    rh_coords = nib.load(surfaces[surface][1]).darrays[0].data  # (n_verts_rh, 3)
+    return np.concatenate([lh_coords, rh_coords], axis=0)
+
+
+def get_seed_vertices_from_atlas(atlas_arr, labels_df, region_name, hemi='lh'):
+    """Return per-hemisphere vertex indices (0-indexed) for a named atlas region.
+
+    Converts a region name to vertex indices suitable for passing to
+    compute_geodesic_distance. The full atlas array (LH then RH) is split at the
+    midpoint, and indices are returned relative to the specified hemisphere half.
+
+    Note: atlas arrays and coordinate arrays are always co-indexed (both loaded from
+    the same surface file), so index lookup is correct regardless of vertex ordering.
+    The LH/RH split at n_hemi = len(atlas)//2 is safe because all tommy_utils atlas
+    loaders concatenate LH-then-RH at this same boundary.
+
+    Args:
+        atlas_arr (np.ndarray): Shape (n_lh + n_rh,). Full bilateral atlas (LH then RH).
+        labels_df (pd.DataFrame): Must have 'Aggregate Label' and 'Parcel Index' columns.
+        region_name (str): Value to match in 'Aggregate Label' (e.g. 'early').
+        hemi (str): 'lh' or 'rh'.
+
+    Returns:
+        np.ndarray: 0-indexed vertex indices within the specified hemisphere half.
+    """
+    # Look up the parcel index for the requested region name
+    row = labels_df[labels_df['Aggregate Label'] == region_name]
+    if len(row) == 0:
+        raise ValueError(
+            f"Region '{region_name}' not found. "
+            f"Available: {labels_df['Aggregate Label'].tolist()}"
+        )
+    parcel_idx = int(row['Parcel Index'].iloc[0])
+
+    # Slice to the correct hemisphere half (atlas is always LH-then-RH)
+    n_hemi = atlas_arr.shape[0] // 2
+    hemi_atlas = atlas_arr[:n_hemi] if hemi == 'lh' else atlas_arr[n_hemi:]
+
+    # Account for bilateral label convention (LH=label, RH=label+1000)
+    mask = (hemi_atlas == parcel_idx) | (hemi_atlas == parcel_idx + 1000)
+    return np.where(mask)[0]
+
+
+def _dist_calc(surf, cortex, source_nodes):
+    """Compute geodesic distances from source_nodes along a cortical surface.
+
+    Re-implements surfdist.analysis.dist_calc using plain numpy + gdist directly,
+    removing the surfdist/numba dependency. Approach adapted from:
+    https://github.com/NeuroanatomyAndConnectivity/surfdist
+
+    Args:
+        surf: (coords, triangles) tuple — full-hemisphere surface mesh.
+        cortex: 1-D int array — cortical vertex indices (medial wall excluded).
+        source_nodes: 1-D int32 array — seed vertex indices (into full hemisphere).
+
+    Returns:
+        np.ndarray shape (n_verts_hemi,): geodesic distances in mm.
+            Medial wall vertices = 0.0.
+    """
+    try:
+        import gdist as _gdist
+    except ImportError:
+        raise ImportError("gdist is required. Install with: pip install gdist")
+
+    vertices, triangles = surf
+
+    # Keep only cortex vertices
+    cortex_vertices = vertices[cortex].astype(np.float64)
+
+    # Keep only triangles whose all 3 nodes are within cortex
+    in_cortex = np.zeros(len(vertices), dtype=bool)
+    in_cortex[cortex] = True
+    tri_mask = np.all(in_cortex[triangles], axis=1)
+    cortex_triangles_old = triangles[tri_mask].astype(np.int32)
+
+    # Reindex triangle vertices to cortex-local indices
+    remap = np.zeros(len(vertices), dtype=np.int32)
+    remap[cortex] = np.arange(len(cortex), dtype=np.int32)
+    cortex_triangles = remap[cortex_triangles_old]
+
+    # Translate source nodes to cortex-local indices
+    src_local = np.where(np.isin(cortex, source_nodes))[0].astype(np.int32)
+
+    # Compute geodesic distances (in cortex-local space)
+    data = _gdist.compute_gdist(cortex_vertices, cortex_triangles,
+                                source_indices=src_local)
+
+    # Map back to full hemisphere (medial wall = 0.0)
+    dist_full = np.zeros(len(vertices), dtype=np.float64)
+    dist_full[cortex] = data
+    return dist_full
+
+
+def compute_geodesic_distance(seed_indices, hemi='lh', target_density='10k',
+                               surface='pial'):
+    """Compute exact geodesic distance from seed vertices along one cortical hemisphere.
+
+    Only cortical (non-medial-wall) vertices are traversed; medial wall vertices
+    receive 0.0 in the output. Call twice (once per hemisphere) and concatenate
+    for bilateral distance arrays.
+
+    Uses fetch_fsaverage (already available in this module) to load the surface mesh
+    (vertices + triangles) and the cortical mask from the 'medial' surface key
+    (1 = cortex, 0 = medial wall).
+
+    Args:
+        seed_indices (array-like): 0-indexed vertex indices within the hemisphere,
+            as returned by get_seed_vertices_from_atlas.
+        hemi (str): 'lh' or 'rh'.
+        target_density (str): fsaverage density — '3k', '10k', '41k', '164k'. Default '10k'.
+        surface (str): Surface geometry for mesh coordinates. Default 'pial'.
+
+    Returns:
+        np.ndarray: Shape (n_verts_hemi,). Geodesic distances in mm from the seed.
+            Medial wall vertices have value 0.0.
+
+    Raises:
+        ImportError: If gdist is not installed.
+    """
+    from neuromaps.datasets import fetch_fsaverage
+
+    # Load the hemisphere's surface mesh; fetch_fsaverage returns key -> (lh_path, rh_path)
+    surfaces = fetch_fsaverage(density=target_density)
+    hemi_idx = 0 if hemi == 'lh' else 1
+
+    surf_img  = nib.load(surfaces[surface][hemi_idx])
+    coords    = surf_img.darrays[0].data.astype(np.float64)   # (n_verts, 3)
+    triangles = surf_img.darrays[1].data.astype(np.int32)     # (n_faces, 3)
+
+    # Cortical mask: 'medial' surface encodes 1=cortex, 0=medial wall
+    cortex_nodes = np.where(
+        nib.load(surfaces['medial'][hemi_idx]).darrays[0].data == 1
+    )[0]
+
+    return _dist_calc(
+        (coords, triangles),
+        cortex_nodes,
+        np.array(seed_indices, dtype=np.int32)
+    )   # shape (n_verts_hemi,)
+
+
+def create_voronoi_zones(atlas, labels, zone_seeds_per_label,
+                          target_density='10k', surface='pial'):
+    """Assign parcel vertices to spatially contiguous Voronoi zones on the cortical surface.
+
+    For each parcel, computes geodesic distance from each provided zone seed to all
+    parcel vertices, then assigns each vertex to its nearest seed. This produces
+    spatially contiguous zones (Voronoi cells on the surface mesh) that respect
+    cortical topology — unlike distance-ring binning, zones cannot span disconnected
+    regions of cortex.
+
+    Zone IDs are arbitrary integers (0..n_seeds-1 per parcel) with no inherent
+    ordering. Use create_geodesic_bins to get distance-ordered bins.
+
+    Args:
+        atlas (np.ndarray): Shape (n_lh + n_rh,). Full bilateral atlas array.
+        labels (array-like): Parcel indices to process.
+        zone_seeds_per_label (dict): parcel_label -> array of absolute vertex indices
+            (into the full LH+RH atlas array) to use as Voronoi seeds for that parcel.
+        target_density (str): fsaverage density. Default '10k'.
+        surface (str): Surface geometry for mesh coordinates. Default 'pial'.
+
+    Returns:
+        dict: parcel_label -> (vertex_indices, zone_id_array)
+            vertex_indices: absolute indices into the full (LH+RH) atlas array
+            zone_id_array: int array of shape (n_verts_in_parcel,);
+                zone ID (0..n_seeds-1) per vertex; -1 for medial wall vertices
+    """
+    from neuromaps.datasets import fetch_fsaverage
+
+    # Load both hemisphere meshes once upfront — reused for every parcel
+    surfaces = fetch_fsaverage(density=target_density)
+    n_hemi   = atlas.shape[0] // 2   # LH/RH boundary in the concatenated atlas
+
+    def _load_mesh(hemi_idx):
+        """Return (coords, triangles, cortex_nodes) for one hemisphere."""
+        img  = nib.load(surfaces[surface][hemi_idx])
+        cort = np.where(nib.load(surfaces['medial'][hemi_idx]).darrays[0].data == 1)[0]
+        return (img.darrays[0].data.astype(np.float64),   # (n_verts, 3)
+                img.darrays[1].data.astype(np.int32),     # (n_faces, 3)
+                cort)                                      # cortical vertex indices
+
+    lh_mesh = _load_mesh(0)
+    rh_mesh = _load_mesh(1)
+
+    zone_assignments = {}
+
+    for label in np.unique(labels):
+        # Collect all parcel vertices — bilateral convention: label and label+1000
+        parcel_mask = (atlas == label) | (atlas == label + 1000)
+        region_idx  = np.where(parcel_mask)[0]
+        if len(region_idx) == 0 or label not in zone_seeds_per_label:
+            continue
+
+        seeds   = np.asarray(zone_seeds_per_label[label])
+        n_seeds = len(seeds)
+
+        # zone_dists[k, i] = geodesic distance from seed k to parcel vertex i
+        zone_dists = np.full((n_seeds, len(region_idx)), np.inf)
+
+        for k, seed_abs in enumerate(seeds):
+            # Determine which hemisphere this seed lives on
+            hemi_idx   = 0 if seed_abs < n_hemi else 1
+            offset     = n_hemi if hemi_idx == 1 else 0
+            seed_local = int(seed_abs - offset)
+            coords, triangles, cortex_nodes = lh_mesh if hemi_idx == 0 else rh_mesh
+
+            # Compute geodesic distances from this seed to all vertices on its hemisphere
+            d = _dist_calc((coords, triangles), cortex_nodes,
+                           np.array([seed_local], dtype=np.int32))
+
+            # Copy distances into zone_dists for parcel vertices on the same hemisphere
+            for i, abs_idx in enumerate(region_idx):
+                same_hemi = (abs_idx < n_hemi) if hemi_idx == 0 else (abs_idx >= n_hemi)
+                if same_hemi:
+                    zone_dists[k, i] = d[int(abs_idx - offset)]
+
+        # Voronoi: each vertex → nearest seed
+        # Medial wall vertices (all-inf column) get zone_id = -1
+        has_finite = np.any(np.isfinite(zone_dists), axis=0)
+        zone_ids   = np.where(has_finite, np.argmin(zone_dists, axis=0), -1).astype(int)
+
+        zone_assignments[label] = (region_idx, zone_ids)
+
+    return zone_assignments
+
+
+def create_geodesic_bins(atlas, labels, distances, n_bins=5,
+                          target_density='10k', surface='pial'):
+    """Bin parcel vertices into distance-ordered spatially contiguous zones.
+
+    Combines create_voronoi_zones (spatial contiguity) with geodesic distance
+    ordering. The two steps are separated: distances are used only to pick
+    representative zone seeds and to order the resulting zones; zone assignment
+    itself is purely topological.
+
+    Algorithm (per parcel):
+      1. Sort valid (non-inf) parcel vertices by dist_from_seed.
+      2. Select the median vertex of each equal-size distance bucket as the zone seed.
+      3. Call create_voronoi_zones with these seeds → spatially contiguous zone IDs.
+      4. Rank zones by mean dist_from_seed → rename to bin indices 0..n_bins-1.
+
+    Args:
+        atlas (np.ndarray): Shape (n_lh + n_rh,). Full bilateral atlas array.
+        labels (array-like): Parcel indices to process.
+        distances (np.ndarray): Shape (n_lh + n_rh,). Per-vertex geodesic distances
+            from a global seed region. Build by concatenating two
+            compute_geodesic_distance outputs (LH then RH). Medial wall = np.inf.
+        n_bins (int): Bins per parcel. Default 5.
+        target_density (str): fsaverage density. Default '10k'.
+        surface (str): Surface geometry. Default 'pial'.
+
+    Returns:
+        tuple: (bin_assignments, bin_centers)
+            bin_assignments (dict): label -> (vertex_indices, bin_array)
+                bin_array: int array (0..n_bins-1) per vertex; -1 for medial wall
+            bin_centers (dict): label -> np.ndarray shape (n_bins,)
+                Mean geodesic distance (mm) from global seed per bin. NaN for empty.
+    """
+    distances     = np.asarray(distances, dtype=float)
+    unique_labels = np.unique(labels)
+
+    # --- Step 1: Select one representative zone seed per bin per parcel ---
+    # Seed = median vertex of each equal-size bucket when sorted by dist_from_seed
+    zone_seeds_per_label = {}
+    labels_to_process    = []
+
+    for label in unique_labels:
+        parcel_mask = (atlas == label) | (atlas == label + 1000)
+        region_idx  = np.where(parcel_mask)[0]
+        if len(region_idx) == 0:
+            continue
+
+        # Only use finite-distance vertices (exclude medial wall) for seed selection
+        region_dist = distances[region_idx]
+        valid_idx   = region_idx[np.isfinite(region_dist)]
+
+        if len(valid_idx) == 0:
+            continue
+        elif len(valid_idx) < n_bins:
+            # Too few valid vertices: collapse to a single zone assigned to bin 0
+            zone_seeds_per_label[label] = valid_idx[:1]
+        else:
+            # Sort by distance, then take the bucket midpoint vertex as seed
+            sorted_valid = valid_idx[np.argsort(distances[valid_idx])]
+            bucket_size  = len(sorted_valid) // n_bins
+            zone_seeds_per_label[label] = np.array([
+                sorted_valid[k * bucket_size + bucket_size // 2]
+                for k in range(n_bins)
+            ])
+        labels_to_process.append(label)
+
+    # --- Step 2: Assign vertices to spatially contiguous Voronoi zones ---
+    zone_assignments = create_voronoi_zones(
+        atlas, labels_to_process, zone_seeds_per_label,
+        target_density=target_density, surface=surface
+    )
+
+    # --- Step 3: Order zone IDs by mean geodesic distance → final bin indices ---
+    bin_assignments = {}
+    bin_centers     = {}
+
+    for label in labels_to_process:
+        if label not in zone_assignments:
+            continue
+
+        parcel_mask = (atlas == label) | (atlas == label + 1000)
+        region_idx  = np.where(parcel_mask)[0]
+        region_dist = distances[region_idx]
+        valid_mask  = np.isfinite(region_dist)
+
+        _, zone_ids = zone_assignments[label]   # zone_ids is aligned to region_idx
+        n_zones     = len(zone_seeds_per_label[label])
+
+        # Rank zones by their mean distance from global seed; closest zone → bin 0
+        zone_mean_dist = np.array([
+            np.mean(region_dist[(zone_ids == k) & valid_mask])
+            if np.any((zone_ids == k) & valid_mask) else np.inf
+            for k in range(n_zones)
+        ])
+        zone_to_bin = {z: b for b, z in enumerate(np.argsort(zone_mean_dist))}
+
+        # Remap zone IDs to ordered bin indices; -1 (medial wall) stays -1
+        bins = np.where(
+            zone_ids >= 0,
+            np.vectorize(lambda z: zone_to_bin.get(z, -1))(zone_ids),
+            -1
+        ).astype(int)
+
+        # Bin centers = mean geodesic distance (mm) for vertices in each bin
+        centers = np.array([
+            float(np.mean(region_dist[(bins == b) & valid_mask]))
+            if np.any((bins == b) & valid_mask) else np.nan
+            for b in range(n_bins)
+        ])
+
+        bin_assignments[label] = (region_idx, bins)
+        bin_centers[label]     = centers
+
+    return bin_assignments, bin_centers
+
+
+def data_to_parcel_geodesic(data, atlas, labels, distances, n_bins=5,
+                             target_density='10k', surface='pial',
+                             mask=None, coverage_threshold=0.5):
+    """Convert vertex-wise data to spatially-binned parcels using geodesic zone bins.
+
+    Each parcel is divided into n_bins contiguous zones ordered by geodesic distance
+    from a seed region. See create_geodesic_bins for the full algorithm.
+
+    Args:
+        data (np.ndarray): Shape (n_verts,). Vertex-wise data values.
+        atlas (np.ndarray): Shape (n_verts,). Atlas parcel indices.
+        labels (array-like): Parcel indices to process.
+        distances (np.ndarray): Shape (n_verts,). Per-vertex geodesic distances from
+            the seed region (concatenate two compute_geodesic_distance outputs).
+        n_bins (int): Bins per parcel. Default 5.
+        target_density (str): fsaverage density. Default '10k'.
+        surface (str): Surface geometry. Default 'pial'.
+        mask (np.ndarray or None): Binary vertex mask (1=valid). None = all included.
+        coverage_threshold (float): Min fraction of parcel vertices that must be
+            unmasked for the parcel to appear in output. Default 0.5.
+
+    Returns:
+        pd.DataFrame: One row per (parcel, bin) pair. Columns:
+            label       int    Parcel index
+            bin         int    Bin index (0 = closest to seed, N-1 = farthest)
+            bin_label   str    'geodesic_1' through 'geodesic_N' (1-indexed)
+            bin_center  float  Mean geodesic distance (mm) from seed for this bin
+            value       float  Mean data value of unmasked vertices in this bin
+            coverage    float  Fraction of parcel vertices that are unmasked
+    """
+    if atlas.ndim > 1:
+        atlas = atlas.reshape(-1)
+
+    unique_labels = np.unique(labels)
+    bin_assignments, bin_centers = create_geodesic_bins(
+        atlas, unique_labels, distances,
+        n_bins=n_bins, target_density=target_density, surface=surface
+    )
+
+    rows = []
+    for label in unique_labels:
+        if label not in bin_assignments:
+            continue
+
+        region_idx, bins = bin_assignments[label]
+
+        # Region-level coverage gate — same logic as data_to_parcel
+        coverage = float(np.sum(mask[region_idx]) / len(region_idx)) if mask is not None else 1.0
+        if coverage < coverage_threshold:
+            continue
+
+        centers = bin_centers[label]
+
+        for b in range(n_bins):
+            # Gather vertices in this bin; bin == -1 (medial wall) never matches b >= 0
+            bin_verts = region_idx[bins == b]
+            if len(bin_verts) == 0:
+                continue
+            if mask is not None:
+                bin_verts = bin_verts[mask[bin_verts].astype(bool)]
+            if len(bin_verts) == 0:
+                continue
+
+            rows.append({
+                'label':      label,
+                'bin':        b,
+                'bin_label':  f'geodesic_{b + 1}',   # 1-indexed for readability
+                'bin_center': float(centers[b]),
+                'value':      float(np.nanmean(data[bin_verts])),
+                'coverage':   coverage,
+            })
+
+    return pd.DataFrame(rows)
+
 
 def combine_atlases(atlas_list, atlas_names=None, atlas_labels=None, overlap_threshold=0.5, atlas_priority=None):
     """Combine multiple atlases into a single atlas, handling overlaps based on priority.

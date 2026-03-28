@@ -24,19 +24,13 @@ _PRIMAL_BANDED_MODELS = ['GroupRidgeCV', 'BandedRidgeCV']
 _PRIMAL_KERNEL_MODELS = ['KernelRidgeCV', 'MultipleKernelRidgeCV']
 
 
-def get_primal_weights(pipeline, scores, delays=[1, 2, 3, 4], pre_delay=False):
-    """Extract rescaled primal regression weights split by feature space.
+def get_primal_weights(pipeline, delays=[1, 2, 3, 4], pre_delay=False):
+    """Extract raw primal regression weights split by feature space.
 
     Parameters
     ----------
     pipeline : sklearn.pipeline.Pipeline
         Fitted encoding pipeline from build_encoding_pipeline().
-    scores : array-like
-        Correlation scores used to rescale weights.
-        Shape (n_feature_spaces, n_voxels) for multi-feature-space models,
-        or (n_voxels,) for single feature space.
-        Use get_all_banded_metrics(..., use_split=True)['correlation-split']
-        for multi-space, or ['correlation'] for single-space.
     delays : list of int, default=[1, 2, 3, 4]
         HRF delays — must match those used during feature extraction or
         pipeline construction.
@@ -47,17 +41,33 @@ def get_primal_weights(pipeline, scores, delays=[1, 2, 3, 4], pre_delay=False):
 
     Returns
     -------
-    weights : list of ndarray, each shape (n_features_i, n_voxels)
-        Per-feature-space primal weights, averaged over HRF delays,
-        normalized by L2 norm, rescaled by sqrt(max(0, correlation)).
+    weights : list of ndarray, each (n_delays, n_features_i, n_voxels)
+        Raw per-delay primal weights for each feature space.
+    metadata : dict
+        Keys: model_class, n_feature_spaces, feature_spaces (list of dicts
+        with name and n_features), delays, n_delays, n_voxels, weight_shape,
+        rescaled, kernel_weights_log_deltas.
 
     Notes
     -----
+    To convert to interpretation-mode weights (averaged over delays,
+    L2-normalized, rescaled by correlation), pass the output to
+    rescale_primal_weights().
+
+    Generating predictions from raw weights::
+
+        Y_pred_i = X_delayed_i @ W_i.reshape(n_delays * n_features, n_voxels)
+
+    where X_delayed_i is (n_timepoints, n_delays * n_features) with delay
+    blocks concatenated in the same order as the weight array.
+
+    Kernel weights (exp(deltas)) are already incorporated into the primal
+    weights by himalaya's get_primal_coef(). Do not apply them again.
+
     GroupLevel models (GroupLevelBandedRidge, GroupLevelMultipleKernelRidgeCV)
     are not currently supported and will raise a ValueError.
     """
     backend = get_backend()
-    scores = np.atleast_2d(np.asarray(scores))  # (n_feature_spaces, n_voxels)
     n_delays = len(delays)
 
     model = pipeline[-1]
@@ -101,16 +111,80 @@ def get_primal_weights(pipeline, scores, delays=[1, 2, 3, 4], pre_delay=False):
             f'Supported kernel ridge: {_PRIMAL_KERNEL_MODELS}.'
         )
 
-    # For each feature space: average over delays, normalize L2, rescale by sqrt(r)
+    feature_space_names = _get_feature_space_names(pipeline, model_name)
+
     weights = []
-    for i, block in enumerate(coef_list):
-        band = np.mean(np.stack(np.split(block, n_delays, axis=0)), axis=0)
+    for block in coef_list:
+        n_delayed, n_voxels = block.shape
+        n_features = n_delayed // n_delays
+        weights.append(block.reshape(n_delays, n_features, n_voxels))
+
+    kernel_weights = None
+    if hasattr(model, 'deltas_') and model.deltas_ is not None:
+        deltas = np.asarray(backend.to_cpu(model.deltas_))
+        kernel_weights = {
+            feature_space_names[i]: deltas[i].tolist()
+            for i in range(len(weights))
+        }
+
+    metadata = {
+        "model_class": model_name,
+        "n_feature_spaces": len(weights),
+        "feature_spaces": [
+            {
+                "name": feature_space_names[i],
+                "n_features": int(w.shape[1]),
+            }
+            for i, w in enumerate(weights)
+        ],
+        "delays": delays,
+        "n_delays": n_delays,
+        "n_voxels": int(weights[0].shape[2]),
+        "weight_shape": "(n_delays, n_features, n_voxels)",
+        "rescaled": False,
+        "kernel_weights_log_deltas": kernel_weights,
+    }
+
+    return weights, metadata
+
+
+def rescale_primal_weights(weights, scores):
+    """Average over HRF delays, L2-normalize, and rescale by correlation.
+
+    Parameters
+    ----------
+    weights : list of ndarray, each (n_delays, n_features_i, n_voxels)
+        Raw per-delay weights from get_primal_weights().
+    scores : array-like, shape (n_feature_spaces, n_voxels) or (n_voxels,)
+        Correlation scores used to rescale each feature space.
+        Use get_all_banded_metrics(..., use_split=True)['correlation-split']
+        for multi-space models, or ['correlation'] for single-space.
+
+    Returns
+    -------
+    list of ndarray, each (n_features_i, n_voxels)
+        Per-feature-space weights averaged over delays, normalized to unit
+        L2 norm per voxel, and rescaled by sqrt(max(0, correlation)).
+    """
+    scores = np.atleast_2d(np.asarray(scores))
+    scaled = []
+    for i, w in enumerate(weights):
+        # w: (n_delays, n_features, n_voxels) → average over delays
+        band = np.mean(w, axis=0)
         norm = np.linalg.norm(band, axis=0, keepdims=True)
         band /= np.where(norm > 0, norm, 1.0)
         band *= np.sqrt(np.maximum(0, scores[i]))
-        weights.append(band)
+        scaled.append(band)
+    return scaled
 
-    return weights
+
+def _get_feature_space_names(pipeline, model_name):
+    """Extract feature space names from the pipeline's ColumnTransformer."""
+    if model_name in _PRIMAL_BANDED_MODELS or model_name in _PRIMAL_KERNEL_MODELS:
+        ct = pipeline[-2]
+        if hasattr(ct, 'transformers_'):
+            return [name for name, _, _ in ct.transformers_]
+    return [f"space_{i}" for i in range(100)]
 
 
 def get_all_banded_metrics(pipeline, X_test=None, Y_test=None, use_split=False, Y_pred=None):

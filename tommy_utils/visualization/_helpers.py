@@ -8,7 +8,20 @@ subpackage to reduce code duplication.
 import matplotlib.pyplot as plt
 import seaborn as sns
 from neuromaps.datasets import fetch_fslr, fetch_fsaverage, fetch_civet
-from neuromaps.transforms import mni152_to_fslr, mni152_to_fsaverage, mni152_to_civet
+from neuromaps.transforms import (
+    mni152_to_fslr,
+    mni152_to_fsaverage,
+    mni152_to_civet,
+    fsaverage_to_fsaverage,
+    fsaverage_to_fslr,
+    fsaverage_to_civet,
+    fslr_to_fsaverage,
+    fslr_to_fslr,
+    fslr_to_civet,
+    civet_to_fsaverage,
+    civet_to_fslr,
+    civet_to_civet,
+)
 
 
 # Valid mesh densities for each surface type
@@ -23,6 +36,20 @@ _TRANSFORM_FUNCS = {
     'fsaverage': (mni152_to_fsaverage, 'fsavg_density'),
     'fslr': (mni152_to_fslr, 'fslr_density'),
     'civet': (mni152_to_civet, 'civet_density'),
+}
+
+# Transform functions for surface-to-surface resampling
+# All share signature: func(data, target_density, hemi=None, method='linear')
+_SURF_TO_SURF_FUNCS = {
+    ('fsaverage', 'fsaverage'): fsaverage_to_fsaverage,
+    ('fsaverage', 'fslr'):      fsaverage_to_fslr,
+    ('fsaverage', 'civet'):     fsaverage_to_civet,
+    ('fslr',      'fsaverage'): fslr_to_fsaverage,
+    ('fslr',      'fslr'):      fslr_to_fslr,
+    ('fslr',      'civet'):     fslr_to_civet,
+    ('civet',     'fsaverage'): civet_to_fsaverage,
+    ('civet',     'fslr'):      civet_to_fslr,
+    ('civet',     'civet'):     civet_to_civet,
 }
 
 

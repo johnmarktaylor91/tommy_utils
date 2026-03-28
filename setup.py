@@ -87,6 +87,7 @@ setup(
     # Optional dependencies for development
     extras_require={
         'dev': [
+            'ruff>=0.4.0',
             'flake8>=6.0.0',
             'black>=23.0.0',
             'isort>=5.12.0',
@@ -102,6 +103,7 @@ setup(
             'myst-parser>=1.0.0',
         ],
         'all': [
+            'ruff>=0.4.0',
             'flake8>=6.0.0',
             'black>=23.0.0',
             'isort>=5.12.0',

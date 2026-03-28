@@ -12,6 +12,7 @@ This subpackage provides functionality for:
 from . import solvers
 from . import delayer
 from . import utils
+from . import decomposition
 
 # Feature extraction
 from .features import (
@@ -58,6 +59,8 @@ from .utils import (
     generate_leave_one_run_out,
     check_cv,
     get_all_banded_metrics,
+    get_primal_weights,
+    rescale_primal_weights,
     BANDED_RIDGE_MODELS,
     KERNEL_RIDGE_MODELS,
     save_model_parameters,
@@ -76,6 +79,7 @@ __all__ = [
     'solvers',
     'delayer',
     'utils',
+    'decomposition',
     # Model configuration dicts
     'ENCODING_FEATURES',
     'WORD_MODELS',
@@ -123,6 +127,8 @@ __all__ = [
     'refine_encoding_model',
     # Evaluation
     'get_all_banded_metrics',
+    'get_primal_weights',
+    'rescale_primal_weights',
     'BANDED_RIDGE_MODELS',
     'KERNEL_RIDGE_MODELS',
     # I/O

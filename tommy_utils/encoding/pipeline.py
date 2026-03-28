@@ -70,7 +70,7 @@ def _create_ridge_model(model_class, solver, solver_params, cv,
 
 
 def create_banded_model(model, delays, feature_space_infos, kernel=None,
-                       n_jobs=None, force_cpu=False):
+                       n_jobs=None, force_cpu=False, scaler_kwargs=None):
     """Create a banded model with preprocessing pipeline.
 
     Parameters
@@ -87,14 +87,17 @@ def create_banded_model(model, delays, feature_space_infos, kernel=None,
         Number of parallel jobs
     force_cpu : bool
         Force CPU computation
+    scaler_kwargs : dict, optional
+        Keyword arguments passed to StandardScaler. Defaults to
+        ``{'with_mean': True, 'with_std': False}``.
 
     Returns
     -------
     pipeline : sklearn.pipeline.Pipeline
         Complete model pipeline with preprocessing
     """
-    # Standard preprocessing: demean (but keep std as it contains information)
-    scaler = StandardScaler(with_mean=True, with_std=False)
+    scaler_kwargs = scaler_kwargs or {'with_mean': True, 'with_std': False}
+    scaler = StandardScaler(**scaler_kwargs)
     delayer = Delayer(delays=delays)
 
     # Build preprocessing pipeline
@@ -132,7 +135,8 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
                             solver="random_search",
                             solver_params=None,
                             alphas=np.logspace(1, 20, 20),
-                            n_jobs=None, force_banded_ridge=False, force_multiple_kernel_ridge=False):
+                            n_jobs=None, force_banded_ridge=False, force_multiple_kernel_ridge=False,
+                            scaler_kwargs=None):
     """Build an encoding model pipeline with ridge regression.
 
     This function selects the appropriate model type based on the data dimensions
@@ -178,7 +182,10 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
     force_banded_ridge : bool
         Force banded ridge even when n_samples < n_features
     force_multiple_kernel_ridge : bool
-        
+        Force multiple kernel ridge even when n_samples > n_features
+    scaler_kwargs : dict, optional
+        Keyword arguments passed to StandardScaler. Defaults to
+        ``{'with_mean': True, 'with_std': False}``.
 
     Returns
     -------
@@ -209,7 +216,8 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
             force_cpu=force_cpu
         )
 
-        scaler = StandardScaler(with_mean=True, with_std=False)
+        _scaler_kwargs = scaler_kwargs or {'with_mean': True, 'with_std': False}
+        scaler = StandardScaler(**_scaler_kwargs)
         delayer = Delayer(delays=delays)
         return make_pipeline(scaler, delayer, ridge)
 
@@ -248,7 +256,8 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
             raise ValueError(f"Unsupported solver for banded ridge: {solver}")
 
         return create_banded_model(
-            model, delays, feature_space_infos, n_jobs=n_jobs
+            model, delays, feature_space_infos, n_jobs=n_jobs,
+            scaler_kwargs=scaler_kwargs
         )
 
     else:
@@ -306,7 +315,8 @@ def build_encoding_pipeline(X, Y, inner_cv, feature_space_infos=None,
 
         return create_banded_model(
             model, delays, feature_space_infos,
-            kernel="linear", n_jobs=n_jobs, force_cpu=force_cpu
+            kernel="linear", n_jobs=n_jobs, force_cpu=force_cpu,
+            scaler_kwargs=scaler_kwargs
         )
 
 

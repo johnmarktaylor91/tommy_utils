@@ -2,6 +2,24 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Environment
+
+Always use conda activate dark_matter before running any scripts.
+
+## First Use – jCodeMunch-MCP
+
+Open a project in Claude Code (or Claude Desktop).
+Ask: "Index this project" — Claude will call index_folder on the current directory.
+Ask: "Find the authenticate function" — Claude calls search_symbols, then get_symbol_source. No file reads.
+Verify it's working: ask "Is this project indexed?" — Claude should call resolve_repo with the current directory. To see all indexed repos, ask "What repos do you have indexed?" — Claude will call list_repos.
+
+## Code Exploration Policy
+Always use jCodemunch-MCP tools — never fall back to Read, Grep, Glob, or Bash for code exploration.
+- Before reading a file: use get_file_outline or get_file_content
+- Before searching: use search_symbols or search_text
+- Before exploring structure: use get_file_tree or get_repo_outline
+- Call resolve_repo with the current directory first; if not indexed, call index_folder.
+
 ## Overview
 
 `tommy_utils` is a Python utility package for neuroscience research, specifically focused on fMRI analysis and encoding model development. This package is maintained by Tommy Botch at the FinnLab, Dartmouth College.
@@ -25,6 +43,7 @@ pip install -e .
 - Himalaya (ridge regression for neuroimaging)
 - Transformers, Gensim (NLP models)
 - Seaborn, Matplotlib (visualization)
+- gdist (geodesic distance — optional, install with `pip install gdist`)
 - See `environment.yml` for complete list
 
 ## Architecture
@@ -45,10 +64,18 @@ The package is organized into domain-specific modules:
      - `vision.py` - CNN and CLIP vision features
      - `audio.py` - Spectral and mel-spectrogram features
    - **`pipeline.py`** - Model building with optimized helper functions
-   - **`crossval.py`** - Cross-validation strategies (leave-one-run-out)
-   - **`evaluation.py`** - Model metrics and scoring
-   - **`io.py`** - Save/load model parameters
-   - **`utils.py`** - Helper functions (Lanczos interpolation, data handling)
+     - `build_encoding_pipeline()` - Main pipeline constructor
+     - `refine_encoding_model()` - Gradient-descent refinement of MultipleKernelRidgeCV (warm-start from random_search)
+   - **`decomposition.py`** ⭐ NEW (experimental) - SVD-based low-rank analysis of encoding model outputs
+     - `compute_svd_normalized()` - SVD with per-column variance normalization (aligns with Pearson correlation structure)
+     - `reconstruct_rank_k()` - Rank-k reconstruction at a single column, rescaled to original amplitude
+     - `compute_richness_metrics()` - Summarize metric-vs-rank curves into floor and k_pct; works with ISC, R², correlation, etc.
+   - **`utils/evaluation.py`** - Model metrics and scoring
+     - `get_all_banded_metrics()` - Compute correlations, R², and residuals
+     - `get_primal_weights()` - Extract raw primal regression weights split by feature space; shape `(n_delays, n_features_i, n_voxels)` per space
+     - `rescale_primal_weights()` - Average over HRF delays, L2-normalize, rescale by correlation
+   - **`utils/io.py`** - Save/load model parameters
+   - **`utils/helpers.py`** - Helper functions (Lanczos interpolation, data handling)
    - Ridge regression and kernel ridge regression pipelines using Himalaya
    - Custom group-level solvers for multi-subject modeling
    - HRF delay modeling via the `Delayer` class
@@ -67,11 +94,13 @@ The package is organized into domain-specific modules:
    - Correlation matrices and brain map visualizations
    - Depth map creation for cortical surfaces
 
-5. **`statistics.py`** - Statistical testing for neuroimaging
+5. **`stats.py`** - Statistical testing for neuroimaging
    - Permutation testing (block permutation, timeshift permutation)
    - P-value calculation from null distributions
    - Array-wise correlation (from BrainIAK)
    - Multiple comparison correction
+   - `partial_correlation(X, Y, Z)` - Partial correlation between X and Y controlling for Z
+   - `semi_partial_correlation(X, Y, Z)` - Semi-partial correlation removing Z from X only
 
 6. **`fmriprep.py`** - fMRIPrep confound extraction
    - CompCor component extraction (aCompCor, tCompCor)
@@ -81,11 +110,18 @@ The package is organized into domain-specific modules:
    - Amplitude-modulated regressors
    - Duration-modulated regressors
 
-8. **`atlas.py`** - Brain atlas utilities
+8. **`fmri/atlas.py`** - Brain atlas utilities
    - Loading and combining brain atlases (Fedorenko, Glasser, visual ROIs)
    - Atlas manipulation (masking, parcellation, region extraction)
    - Converting data to parcels using atlas definitions
    - Handling overlapping regions with priority-based combination
+   - **Geodesic distance functions** ⭐ NEW (requires `pip install gdist`):
+     - `get_surface_coordinates()` - Load fsaverage vertex coordinates (LH then RH)
+     - `get_seed_vertices_from_atlas()` - Get per-hemisphere vertex indices for a named region
+     - `compute_geodesic_distance()` - Exact geodesic distance from seed vertices along one hemisphere; medial wall vertices set to `np.inf`
+     - `create_voronoi_zones()` - Assign parcel vertices to spatially contiguous Voronoi zones respecting cortical topology
+     - `create_geodesic_bins()` - Bin parcel vertices into distance-ordered spatially contiguous zones
+     - `data_to_parcel_geodesic()` - Convert vertex-wise data to spatially-binned parcels; returns DataFrame with label, bin, bin_center, value, coverage
 
 9. **`custom_solvers.py`** - Custom Himalaya solvers
    - Group-level banded ridge regression
@@ -173,6 +209,31 @@ For working with brain atlases:
 
 4. **Create Masks** - Use `create_atlas_mask()` to extract specific regions of interest
 
+### Geodesic Distance Analysis
+
+For computing geodesic distances on cortical surfaces (requires `pip install gdist`):
+
+1. **Load Surface Coordinates** - Use `get_surface_coordinates()` to get fsaverage vertex positions
+2. **Get Seed Vertices** - Use `get_seed_vertices_from_atlas()` to retrieve per-hemisphere vertex indices for a named atlas region
+3. **Compute Geodesic Distances** - Use `compute_geodesic_distance()` to compute exact distances from seeds along the cortical surface; medial wall vertices are set to `np.inf`
+4. **Create Spatial Zones** - Choose between:
+   - `create_voronoi_zones()` - Spatially contiguous Voronoi parcellation (cannot span disconnected regions)
+   - `create_geodesic_bins()` - Distance-ordered bins combining Voronoi zones with distance ranking
+5. **Aggregate Data** - Use `data_to_parcel_geodesic()` to convert vertex-wise data into geodesic bins; returns a DataFrame with `label`, `bin`, `bin_label`, `bin_center`, `value`, `coverage`
+
+```python
+from tommy_utils.fmri.atlas import (
+    load_glasser_atlas, get_seed_vertices_from_atlas,
+    compute_geodesic_distance, create_geodesic_bins, data_to_parcel_geodesic
+)
+
+atlas, labels = load_glasser_atlas(target_density='10k')
+seeds = get_seed_vertices_from_atlas(atlas, labels, 'V1', hemi='lh')
+distances = compute_geodesic_distance(seeds, hemi='lh', target_density='10k')
+bins = create_geodesic_bins(atlas, labels, distances, n_bins=5)
+df = data_to_parcel_geodesic(vertex_data, atlas, labels, distances, n_bins=5)
+```
+
 ## Important Implementation Details
 
 ### GPU Acceleration for Vision Features
@@ -227,6 +288,14 @@ In `build_encoding_pipeline()`:
 - If `n_samples < n_features`: Use MultipleKernelRidgeCV (kernelized)
 - Can force BandedRidge with `force_banded_ridge=True`
 
+### Optional Dependency: gdist
+
+The geodesic distance functions in `tommy_utils/fmri/atlas.py` require `gdist`:
+```bash
+pip install gdist
+```
+`gdist` is listed in `environment.yml` under the `pip:` section. The functions raise a clear `ImportError` with install instructions if the package is absent. The implementation (`_dist_calc`) is self-contained in `atlas.py` and does not depend on `surfdist`.
+
 ### Surface Mesh Densities
 
 When working with surface data, be aware of valid densities:
@@ -272,7 +341,152 @@ The package supports both causal LM (GPT-style) and masked LM (BERT-style) model
 
 ## Testing
 
-This package does not currently include a formal test suite. When making changes, verify functionality by:
-- Running example encoding pipelines on small datasets
-- Checking output shapes match expected dimensions
-- Verifying brain visualizations render correctly
+Run the formal test suite with pytest:
+```bash
+conda activate dark_matter
+python -m pytest tests/ -v
+```
+
+- `tests/test_decomposition.py` - SVD decomposition utilities (experimental — some tests may be marked xfail)
+- `tests/test_stats.py` - Stats functions including partial/semi-partial correlation
+- `tests/test_encoding_evaluation.py` - Encoding model evaluation utilities
+- `tests/test_atlas_geodesic.py` - Geodesic distance functions (auto-skipped if gdist not installed)
+
+Lint with ruff:
+```bash
+ruff check tommy_utils/ tests/
+```
+
+<!-- rtk-instructions v2 -->
+# RTK (Rust Token Killer) - Token-Optimized Commands
+
+## Golden Rule
+
+**Always prefix commands with `rtk`**. If RTK has a dedicated filter, it uses it. If not, it passes through unchanged. This means RTK is always safe to use.
+
+**Important**: Even in command chains with `&&`, use `rtk`:
+```bash
+# ❌ Wrong
+git add . && git commit -m "msg" && git push
+
+# ✅ Correct
+rtk git add . && rtk git commit -m "msg" && rtk git push
+```
+
+## RTK Commands by Workflow
+
+### Build & Compile (80-90% savings)
+```bash
+rtk cargo build         # Cargo build output
+rtk cargo check         # Cargo check output
+rtk cargo clippy        # Clippy warnings grouped by file (80%)
+rtk tsc                 # TypeScript errors grouped by file/code (83%)
+rtk lint                # ESLint/Biome violations grouped (84%)
+rtk prettier --check    # Files needing format only (70%)
+rtk next build          # Next.js build with route metrics (87%)
+```
+
+### Test (90-99% savings)
+```bash
+rtk cargo test          # Cargo test failures only (90%)
+rtk vitest run          # Vitest failures only (99.5%)
+rtk playwright test     # Playwright failures only (94%)
+rtk test <cmd>          # Generic test wrapper - failures only
+```
+
+### Git (59-80% savings)
+```bash
+rtk git status          # Compact status
+rtk git log             # Compact log (works with all git flags)
+rtk git diff            # Compact diff (80%)
+rtk git show            # Compact show (80%)
+rtk git add             # Ultra-compact confirmations (59%)
+rtk git commit          # Ultra-compact confirmations (59%)
+rtk git push            # Ultra-compact confirmations
+rtk git pull            # Ultra-compact confirmations
+rtk git branch          # Compact branch list
+rtk git fetch           # Compact fetch
+rtk git stash           # Compact stash
+rtk git worktree        # Compact worktree
+```
+
+Note: Git passthrough works for ALL subcommands, even those not explicitly listed.
+
+### GitHub (26-87% savings)
+```bash
+rtk gh pr view <num>    # Compact PR view (87%)
+rtk gh pr checks        # Compact PR checks (79%)
+rtk gh run list         # Compact workflow runs (82%)
+rtk gh issue list       # Compact issue list (80%)
+rtk gh api              # Compact API responses (26%)
+```
+
+### JavaScript/TypeScript Tooling (70-90% savings)
+```bash
+rtk pnpm list           # Compact dependency tree (70%)
+rtk pnpm outdated       # Compact outdated packages (80%)
+rtk pnpm install        # Compact install output (90%)
+rtk npm run <script>    # Compact npm script output
+rtk npx <cmd>           # Compact npx command output
+rtk prisma              # Prisma without ASCII art (88%)
+```
+
+### Files & Search (60-75% savings)
+```bash
+rtk ls <path>           # Tree format, compact (65%)
+rtk read <file>         # Code reading with filtering (60%)
+rtk grep <pattern>      # Search grouped by file (75%)
+rtk find <pattern>      # Find grouped by directory (70%)
+```
+
+### Analysis & Debug (70-90% savings)
+```bash
+rtk err <cmd>           # Filter errors only from any command
+rtk log <file>          # Deduplicated logs with counts
+rtk json <file>         # JSON structure without values
+rtk deps                # Dependency overview
+rtk env                 # Environment variables compact
+rtk summary <cmd>       # Smart summary of command output
+rtk diff                # Ultra-compact diffs
+```
+
+### Infrastructure (85% savings)
+```bash
+rtk docker ps           # Compact container list
+rtk docker images       # Compact image list
+rtk docker logs <c>     # Deduplicated logs
+rtk kubectl get         # Compact resource list
+rtk kubectl logs        # Deduplicated pod logs
+```
+
+### Network (65-70% savings)
+```bash
+rtk curl <url>          # Compact HTTP responses (70%)
+rtk wget <url>          # Compact download output (65%)
+```
+
+### Meta Commands
+```bash
+rtk gain                # View token savings statistics
+rtk gain --history      # View command history with savings
+rtk discover            # Analyze Claude Code sessions for missed RTK usage
+rtk proxy <cmd>         # Run command without filtering (for debugging)
+rtk init                # Add RTK instructions to CLAUDE.md
+rtk init --global       # Add RTK to ~/.claude/CLAUDE.md
+```
+
+## Token Savings Overview
+
+| Category | Commands | Typical Savings |
+|----------|----------|-----------------|
+| Tests | vitest, playwright, cargo test | 90-99% |
+| Build | next, tsc, lint, prettier | 70-87% |
+| Git | status, log, diff, add, commit | 59-80% |
+| GitHub | gh pr, gh run, gh issue | 26-87% |
+| Package Managers | pnpm, npm, npx | 70-90% |
+| Files | ls, read, grep, find | 60-75% |
+| Infrastructure | docker, kubectl | 85% |
+| Network | curl, wget | 65-70% |
+
+Overall average: **60-90% token reduction** on common development operations.
+<!-- /rtk-instructions -->

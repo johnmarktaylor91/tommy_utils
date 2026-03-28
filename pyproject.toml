@@ -1,0 +1,37 @@
+[tool.ruff]
+line-length = 99
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = [
+    "E101",   # indentation contains mixed spaces and tabs — pre-existing
+    "E501",   # line too long — handled by formatter, not enforced here
+    "E703",   # unnecessary semicolon — pre-existing
+    "E711",   # comparison to None — pre-existing
+    "E721",   # type comparison — pre-existing
+    "E741",   # ambiguous variable names (common in scientific code: l, I, O)
+    "F401",   # imported but unused — many __init__.py re-exports need this
+    "F403",   # star imports — pre-existing in nlp/__init__.py
+    "F405",   # may be undefined from star import — pre-existing
+    "F541",   # f-string without placeholders — pre-existing
+    "F811",   # redefinition of unused name — occurs in try/except import fallbacks
+    "F821",   # undefined name — pre-existing in custom_solvers.py
+    "F841",   # unused variable — pre-existing throughout codebase
+    "W191",   # tab indentation — existing codebase uses tabs throughout
+    "W291",   # trailing whitespace — pre-existing
+    "W292",   # no newline at end of file — pre-existing
+    "W293",   # blank line contains whitespace — pre-existing
+    "W605",   # invalid escape sequence — present in some regex strings
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["F401", "F811"]
+"*/__init__.py" = ["F401", "F811"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-v --tb=short"
