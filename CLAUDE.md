@@ -208,6 +208,7 @@ For working with brain atlases:
      - `aggregate=True` collapses regions into 6 categories (faces, bodies, characters, places, motion, retinotopic)
      - `regions=` accepts fine region names or category names
      - Volume is asymmetric (33 parcels: 17 lh + 16 rh) — read from the bundled FSL `.xml`; rh has no character regions but adds a volume-only `TOS-places`. Volume labels include a `Hemisphere` column
+     - Atlas distribution downloadable from http://download.brainvoyager.com/data/visfAtlas.zip
 
 2. **Combine Multiple Atlases** - Use `load_combined_atlas()` to merge atlases with priority ordering, or `load_atlas_set()` to pick a custom set (supports `'visual'`, `'MD'`, `'language'`, `'ToM'`, `'auditory'`, `'visfatlas'`)
 

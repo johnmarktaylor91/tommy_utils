@@ -862,6 +862,9 @@ def load_visfatlas_atlas(
     retinotopic regions v1-v3). Surface format is read from fsaverage
     FreeSurfer .annot files; volume format is read from the MNI152 NIfTI.
 
+    The atlas distribution can be downloaded from:
+        http://download.brainvoyager.com/data/visfAtlas.zip
+
     Args:
         atlas_format (str): 'surface' or 'volume'.
         target_density (str): Surface density (e.g. '10k', '41k'). Surface only.
