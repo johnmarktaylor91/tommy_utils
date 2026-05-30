@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(//opt/**)",
+      "Read(//dartfs-hpc/rc/home/w/f003rjw/miniconda3/**)",
+      "Bash(conda env:*)",
+      "Read(//dartfs/rc/lab/F/FinnLab/tommy/conda/envs/**)",
+      "Bash(ls /dartfs/rc/lab/F/FinnLab/tommy/conda/envs/analysis/lib/python3.*/site-packages/neuromaps/)",
+      "Read(//dartfs/rc/lab/F/FinnLab/tommy/utils/**)",
+      "Read(//dartfs/**)",
+      "Read(//home/**)",
+      "mcp__jcodemunch__resolve_repo",
+      "mcp__jcodemunch__index_folder",
+      "mcp__jcodemunch__get_file_tree",
+      "mcp__jcodemunch__get_file_outline",
+      "mcp__jcodemunch__get_repo_outline",
+      "mcp__jcodemunch__get_file_content",
+      "mcp__jcodemunch__suggest_queries",
+      "mcp__jcodemunch__search_symbols",
+      "mcp__jcodemunch__search_text",
+      "Bash(rtk git:*)",
+      "Bash(git commit:*)",
+      "Bash(git remote:*)"
+    ]
+  }
+}

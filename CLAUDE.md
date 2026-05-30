@@ -111,7 +111,7 @@ The package is organized into domain-specific modules:
    - Duration-modulated regressors
 
 8. **`fmri/atlas.py`** - Brain atlas utilities
-   - Loading and combining brain atlases (Fedorenko, Glasser, visual ROIs)
+   - Loading and combining brain atlases (Fedorenko, Glasser, visual ROIs, visfAtlas)
    - Atlas manipulation (masking, parcellation, region extraction)
    - Converting data to parcels using atlas definitions
    - Handling overlapping regions with priority-based combination
@@ -202,8 +202,14 @@ For working with brain atlases:
    - `load_fedorenko_atlas()` for language, ToM, or MD networks
    - `load_glasser_atlas()` for HCP multi-modal parcellation
    - `load_visual_rois()` for NSD visual streams or Kastner2015 atlases
+   - `load_visfatlas_atlas()` for the visfAtlas (Rosenke et al. 2021) functional visual atlas:
+     - 17 functionally-defined regions (faces, bodies, characters, places, hMT, retinotopic v1-v3)
+     - `atlas_format='surface'` (fsaverage `.annot`) or `'volume'` (MNI152 NIfTI)
+     - `aggregate=True` collapses regions into 6 categories (faces, bodies, characters, places, motion, retinotopic)
+     - `regions=` accepts fine region names or category names
+     - Volume is asymmetric (33 parcels: 17 lh + 16 rh) — read from the bundled FSL `.xml`; rh has no character regions but adds a volume-only `TOS-places`. Volume labels include a `Hemisphere` column
 
-2. **Combine Multiple Atlases** - Use `load_combined_atlas()` to merge atlases with priority ordering
+2. **Combine Multiple Atlases** - Use `load_combined_atlas()` to merge atlases with priority ordering, or `load_atlas_set()` to pick a custom set (supports `'visual'`, `'MD'`, `'language'`, `'ToM'`, `'auditory'`, `'visfatlas'`)
 
 3. **Convert to Parcels** - Use `data_to_parcel()` to aggregate voxel/vertex-wise data into parcels
 
@@ -351,6 +357,7 @@ python -m pytest tests/ -v
 - `tests/test_stats.py` - Stats functions including partial/semi-partial correlation
 - `tests/test_encoding_evaluation.py` - Encoding model evaluation utilities
 - `tests/test_atlas_geodesic.py` - Geodesic distance functions (auto-skipped if gdist not installed)
+- `tests/test_atlas_visfatlas.py` - visfAtlas loader (surface test auto-skipped if neuromaps not installed)
 
 Lint with ruff:
 ```bash

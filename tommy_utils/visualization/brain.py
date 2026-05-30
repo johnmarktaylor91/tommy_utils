@@ -239,6 +239,8 @@ def make_layers_dict(
     color_range=None,
     cbar=True,
     zero_transparent=True,
+    discrete=False,
+    as_outline=False,
 ):
     """
     Create a dictionary for surfplot layer configuration.
@@ -257,6 +259,12 @@ def make_layers_dict(
         (min, max) for color scale
     cbar : bool, default=True
         Whether to show colorbar for this layer
+    discrete : bool, default=False
+        Treat data as categorical (disables VTK color interpolation across
+        vertex boundaries). Use for atlas/parcellation maps.
+    as_outline : bool, default=False
+        Draw only ROI borders instead of filled regions. Stack over a filled
+        layer to add black/gray outlines around each parcel.
 
     Returns
     -------
@@ -271,6 +279,8 @@ def make_layers_dict(
     d["color_range"] = color_range
     d["cbar"] = cbar
     d["zero_transparent"] = zero_transparent
+    d["discrete"] = discrete
+    d["as_outline"] = as_outline
 
     return d
 
@@ -592,6 +602,8 @@ def plot_surf_data(
             color_range=layer["color_range"],
             cbar=layer["cbar"],
             zero_transparent=layer.get("zero_transparent", True),
+            discrete=layer.get("discrete", False),
+            as_outline=layer.get("as_outline", False),
         )
 
     if cbar_loc == "right":

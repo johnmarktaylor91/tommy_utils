@@ -6,11 +6,13 @@ It supports various atlas formats and handles region overlaps and priorities.
 """
 
 import os
+import xml.etree.ElementTree as ET
 
 import nibabel as nib
 import numpy as np
 import pandas as pd
 from nilearn.image import resample_to_img
+from tqdm import tqdm
 
 from ..config.paths import get_atlas_dir
 
@@ -29,6 +31,47 @@ ATLAS_REGIONS = {
         "language": ["PSL", "STG", "STS", "TE1", "IFJ", "IFS"],
         "multimodal": ["PostCin", "AntCin", "POS", "TPOJ", "mPFC"],
     }
+}
+
+
+# visfAtlas (Rosenke et al. 2021) functional region definitions.
+# These 17 region names are the canonical, hemisphere-agnostic labels used by
+# the FreeSurfer .annot files (annot labels 1-17 in this order).
+# NOTE: The MNI152 volume is NOT a symmetric 17+17 split (it has 33 parcels:
+# 17 lh + 16 rh). Its region set per hemisphere is read directly from the
+# bundled FSL .xml (see _load_visfatlas_volume): the left hemisphere carries
+# the two character regions (pOTS/IOS-characters) which the right lacks, while
+# the right hemisphere adds a volume-only region, TOS-places.
+VISFATLAS_REGIONS = [
+    "mFus-faces",
+    "pFus-faces",
+    "IOG-faces",
+    "OTS-bodies",
+    "ITG-bodies",
+    "MTG-bodies",
+    "LOS-bodies",
+    "pOTS-characters",
+    "IOS-characters",
+    "CoS-places",
+    "hMT",
+    "v1d",
+    "v2d",
+    "v3d",
+    "v1v",
+    "v2v",
+    "v3v",
+]
+
+# Mapping from fine-grained visfAtlas regions to functional categories.
+# 'TOS-places' appears only in the right hemisphere of the MNI152 volume
+# (it has no surface .annot counterpart); it is grouped under 'places'.
+VISFATLAS_CATEGORIES = {
+    "faces": ["mFus-faces", "pFus-faces", "IOG-faces"],
+    "bodies": ["OTS-bodies", "ITG-bodies", "MTG-bodies", "LOS-bodies"],
+    "characters": ["pOTS-characters", "IOS-characters"],
+    "places": ["CoS-places", "TOS-places"],
+    "motion": ["hMT"],
+    "retinotopic": ["v1d", "v2d", "v3d", "v1v", "v2v", "v3v"],
 }
 
 
@@ -132,6 +175,7 @@ def load_atlas_set(
           'language' — Fedorenko language network
           'ToM'      — Fedorenko ToM network
           'auditory' — Glasser auditory regions (Early auditory, A4, A5)
+          'visfatlas' — visfAtlas functional visual regions (surface, 17 regions)
     target_density : str
         Target surface density (default: '41k').
     prob_threshold : float
@@ -175,10 +219,16 @@ def load_atlas_set(
                 data_dir=DATA_DIR,
                 regions=["Early auditory", "A4", "A5"],
             )
+        elif name == "visfatlas":
+            data, labels = load_visfatlas_atlas(
+                atlas_format="surface",
+                target_density=target_density,
+                data_dir=DATA_DIR,
+            )
         else:
             raise ValueError(
-                f"Unknown atlas: {name!r}. "
-                f"Choose from {{'visual', 'MD', 'language', 'ToM', 'auditory'}}"
+                f"Unknown atlas: {name!r}. Choose from "
+                "{'visual', 'MD', 'language', 'ToM', 'auditory', 'visfatlas'}"
             )
         atlas_list.append(data)
         atlas_names.append(name)
@@ -197,6 +247,13 @@ def load_atlas_set(
         visual_mask = combined_labels["Aggregate Label"] == "visual"
         combined_labels.loc[visual_mask, "Aggregate Label"] = combined_labels.loc[
             visual_mask, "Area Name"
+        ]
+
+    # Promote visfAtlas region names: set Aggregate Label = Area Name
+    if "visfatlas" in atlases:
+        visf_mask = combined_labels["Aggregate Label"] == "visfatlas"
+        combined_labels.loc[visf_mask, "Aggregate Label"] = combined_labels.loc[
+            visf_mask, "Area Name"
         ]
 
     return combined_atlas, combined_labels
@@ -442,7 +499,7 @@ def load_fedorenko_parcels(atlas_type="language", target_density="10k", data_dir
 def load_fedorenko_atlas(
     atlas_type="language",
     target_density="10k",
-    prob_threshold=0.25,
+    prob_threshold=0.3,
     return_type="thresholded",
     data_dir=None,
 ):
@@ -747,6 +804,277 @@ def load_glasser_atlas(
         raise ValueError("atlas_format must be either 'surface' or 'volume'")
 
 
+def _resolve_visfatlas_regions(regions):
+    """Expand a user `regions` list into fine-grained visfAtlas region names.
+
+    Accepts either fine region names (e.g. 'mFus-faces') or category names
+    (e.g. 'faces'). Category names are expanded to their member regions.
+
+    Args:
+        regions (list of str): Requested regions and/or categories.
+
+    Returns:
+        list of str: Fine-grained region names, de-duplicated, order preserved.
+
+    Raises:
+        ValueError: If a name matches neither a region nor a category.
+    """
+    # All valid fine region names, including volume-only ones (e.g. TOS-places)
+    # that live in the category map but not in the surface region list.
+    valid_regions = {r for members in VISFATLAS_CATEGORIES.values() for r in members}
+    resolved = []
+    for name in regions:
+        if name in VISFATLAS_CATEGORIES:
+            resolved.extend(VISFATLAS_CATEGORIES[name])
+        elif name in valid_regions:
+            resolved.append(name)
+        else:
+            raise ValueError(
+                f"Unknown visfAtlas region or category: {name!r}. "
+                f"Choose regions from {sorted(valid_regions)} or categories "
+                f"from {list(VISFATLAS_CATEGORIES)}."
+            )
+    # De-duplicate while preserving order
+    seen = set()
+    return [r for r in resolved if not (r in seen or seen.add(r))]
+
+
+def _region_to_category(region):
+    """Return the functional category for a fine-grained visfAtlas region."""
+    for category, members in VISFATLAS_CATEGORIES.items():
+        if region in members:
+            return category
+    return region
+
+
+def load_visfatlas_atlas(
+    atlas_format="surface",
+    target_density="10k",
+    nifti_fn=None,
+    data_dir=None,
+    regions=None,
+    aggregate=False,
+):
+    """Load the visfAtlas (Rosenke et al. 2021) functional visual atlas.
+
+    The visfAtlas defines 17 functionally-defined regions in visual cortex
+    (face-, body-, character-, and place-selective regions, area hMT, and
+    retinotopic regions v1-v3). Surface format is read from fsaverage
+    FreeSurfer .annot files; volume format is read from the MNI152 NIfTI.
+
+    Args:
+        atlas_format (str): 'surface' or 'volume'.
+        target_density (str): Surface density (e.g. '10k', '41k'). Surface only.
+        nifti_fn (str, optional): Reference NIfTI for resampling the volume.
+            Volume only.
+        data_dir (str, optional): Directory containing atlas files
+            (default: module data directory).
+        regions (list, optional): Fine region names (e.g. 'mFus-faces') and/or
+            category names (e.g. 'faces') to include. If None, includes all.
+        aggregate (bool): If True, collapse the 17 regions into the 6
+            functional categories (faces, bodies, characters, places, motion,
+            retinotopic). Default False.
+
+    Returns:
+        tuple: (atlas, labels)
+            - atlas: vertex array (surface) or Nifti1Image (volume).
+            - labels: pandas.DataFrame with columns 'Parcel Index',
+              'Aggregate Label' (region or category), and 'Area Name'.
+              Volume additionally includes a 'Hemisphere' column ('lh'/'rh').
+    """
+    if data_dir is None:
+        data_dir = DATA_DIR
+
+    requested = (
+        _resolve_visfatlas_regions(regions) if regions is not None else None
+    )
+
+    if atlas_format == "surface":
+        return _load_visfatlas_surface(
+            target_density, data_dir, requested, aggregate
+        )
+    elif atlas_format == "volume":
+        return _load_visfatlas_volume(
+            nifti_fn, data_dir, requested, aggregate
+        )
+    else:
+        raise ValueError("atlas_format must be either 'surface' or 'volume'")
+
+
+def _load_visfatlas_surface(target_density, data_dir, requested, aggregate):
+    """Load visfAtlas surface data from FreeSurfer .annot files."""
+    from neuromaps.images import annot_to_gifti
+    from neuromaps.transforms import fsaverage_to_fsaverage
+
+    hemis = {"left": "L", "right": "R"}
+    maps = {}
+    for hemi, code in hemis.items():
+        annot_file = os.path.join(
+            data_dir, "visfAtlas", "FreeSurfer", f"{hemi[0]}h.visfAtlas.annot"
+        )
+        gifti = annot_to_gifti(parcellation=(annot_file,))[0]
+
+        if target_density is not None:
+            gifti = fsaverage_to_fsaverage(
+                gifti, target_density=target_density, hemi=code, method="nearest"
+            )[0]
+
+        maps[hemi] = gifti.darrays[0].data
+
+    atlas_data = np.concatenate([maps["left"], maps["right"]]).astype(float)
+
+    # In the .annot, label i (1-17) corresponds to VISFATLAS_REGIONS[i-1].
+    index_to_region = {i + 1: name for i, name in enumerate(VISFATLAS_REGIONS)}
+
+    return _build_visfatlas_surface_output(
+        atlas_data, index_to_region, requested, aggregate
+    )
+
+
+def _build_visfatlas_surface_output(
+    atlas_data, index_to_region, requested, aggregate
+):
+    """Relabel a vertex array and build the matching labels DataFrame."""
+    new_atlas = np.zeros_like(atlas_data)
+    new_labels = []
+    next_label = 1
+
+    for orig_idx, region in index_to_region.items():
+        if requested is not None and region not in requested:
+            continue
+
+        agg_label = _region_to_category(region) if aggregate else region
+
+        # When aggregating, multiple regions map to one category; reuse the
+        # parcel index already assigned to that category if present.
+        existing = next(
+            (lbl for lbl in new_labels if lbl["Aggregate Label"] == agg_label),
+            None,
+        )
+        if existing is not None:
+            parcel_index = existing["Parcel Index"]
+            existing["Area Name"] = ", ".join(
+                sorted(set(existing["Area Name"].split(", ")) | {region})
+            )
+        else:
+            parcel_index = next_label
+            next_label += 1
+            new_labels.append(
+                {
+                    "Parcel Index": parcel_index,
+                    "Aggregate Label": agg_label,
+                    "Area Name": region,
+                }
+            )
+
+        new_atlas[atlas_data == orig_idx] = parcel_index
+
+    return new_atlas, pd.DataFrame(new_labels)
+
+
+def _normalize_visfatlas_xml_name(raw):
+    """Normalize an FSL .xml label into (hemisphere, canonical region name).
+
+    The .xml uses hemisphere-prefixed, underscore-formatted names with a
+    trailing category suffix on some regions and a typo on one
+    ('lh_IOS_haracters'). This maps them onto the canonical surface-style
+    names (e.g. 'mFus-faces', 'hMT', 'v1d').
+
+    Args:
+        raw (str): Raw label text from the .xml (e.g. 'lh_mFus_faces').
+
+    Returns:
+        tuple: (hemisphere, region) where hemisphere is 'lh' or 'rh'.
+    """
+    raw = raw.strip()
+    hemi, _, rest = raw.partition("_")  # 'lh' / 'rh', remainder
+    parts = rest.split("_")
+    region_token = parts[0]
+    category_token = parts[1] if len(parts) > 1 else ""
+
+    # Fix the known typo in the source .xml.
+    if category_token == "haracters":
+        category_token = "characters"
+
+    # hMT and retinotopic regions carry a category suffix the surface names
+    # drop; the bare token (hMT, v1d, ...) is the canonical name.
+    if category_token in ("motion", "retinotopic"):
+        region = region_token
+    else:
+        region = f"{region_token}-{category_token}"
+
+    return hemi, region
+
+
+def _load_visfatlas_volume(nifti_fn, data_dir, requested, aggregate):
+    """Load visfAtlas volume data from the MNI152 NIfTI file.
+
+    Region/hemisphere assignments are read from the bundled FSL .xml rather
+    than assumed positionally, because the volume is not a symmetric 17+17
+    split (the right hemisphere lacks the character regions and adds the
+    volume-only TOS-places).
+    """
+    vol_dir = os.path.join(data_dir, "visfAtlas", "nifti_volume")
+    atlas = nib.load(os.path.join(vol_dir, "visfAtlas_MNI152_volume.nii.gz"))
+
+    if nifti_fn is not None:
+        atlas = resample_to_img(atlas, nifti_fn, interpolation="nearest")
+
+    data = atlas.get_fdata()
+
+    # FSL maxprob convention: .xml index i -> voxel value i + 1.
+    tree = ET.parse(os.path.join(vol_dir, "visfAtlas_FSL.xml"))
+    voxel_to_region = {}
+    voxel_to_hemi = {}
+    for label in tree.iter("label"):
+        idx = int(label.attrib["index"])
+        hemi, region = _normalize_visfatlas_xml_name(label.text)
+        voxel_to_region[idx + 1] = region
+        voxel_to_hemi[idx + 1] = hemi
+
+    new_data = np.zeros_like(data)
+    new_labels = []
+    next_label = 1
+    # Key: (agg_label, hemisphere) -> parcel index, so lh/rh stay distinct.
+    key_to_index = {}
+
+    for voxel_val in sorted(voxel_to_region):
+        region = voxel_to_region[voxel_val]
+        hemi = voxel_to_hemi[voxel_val]
+
+        if requested is not None and region not in requested:
+            continue
+
+        agg_label = _region_to_category(region) if aggregate else region
+        key = (agg_label, hemi)
+
+        if key in key_to_index:
+            parcel_index = key_to_index[key]
+            existing = next(
+                lbl for lbl in new_labels if lbl["Parcel Index"] == parcel_index
+            )
+            existing["Area Name"] = ", ".join(
+                sorted(set(existing["Area Name"].split(", ")) | {region})
+            )
+        else:
+            parcel_index = next_label
+            next_label += 1
+            key_to_index[key] = parcel_index
+            new_labels.append(
+                {
+                    "Parcel Index": parcel_index,
+                    "Aggregate Label": agg_label,
+                    "Area Name": region,
+                    "Hemisphere": hemi,
+                }
+            )
+
+        new_data[data == voxel_val] = parcel_index
+
+    atlas = nib.Nifti1Image(new_data, atlas.affine, atlas.header)
+    return atlas, pd.DataFrame(new_labels)
+
+
 # Atlas Manipulation Functions
 def create_atlas_mask(
     atlas, labels, label_type="Aggregate Label", selected_labels=None
@@ -872,7 +1200,15 @@ def get_surface_coordinates(target_density="10k", surface="pial"):
     return np.concatenate([lh_coords, rh_coords], axis=0)
 
 
-def get_seed_vertices_from_atlas(atlas_arr, labels_df, region_name, hemi="lh"):
+def get_seed_vertices_from_atlas(
+    atlas_arr,
+    labels_df,
+    region_name,
+    hemi="lh",
+    mode="all",
+    target_density="10k",
+    surface="pial",
+):
     """Return per-hemisphere vertex indices (0-indexed) for a named atlas region.
 
     Converts a region name to vertex indices suitable for passing to
@@ -889,10 +1225,30 @@ def get_seed_vertices_from_atlas(atlas_arr, labels_df, region_name, hemi="lh"):
         labels_df (pd.DataFrame): Must have 'Aggregate Label' and 'Parcel Index' columns.
         region_name (str): Value to match in 'Aggregate Label' (e.g. 'early').
         hemi (str): 'lh' or 'rh'.
+        mode (str): How to select the seed vertex. Options:
+            'all'       — return all parcel vertices (default, original behavior).
+            'posterior' — single vertex with most negative Y coordinate.
+            'anterior'  — single vertex with most positive Y coordinate.
+            'inferior'  — single vertex with most negative Z coordinate.
+            'superior'  — single vertex with most positive Z coordinate.
+            'lateral'   — single vertex with largest |X| (handles LH/RH sign flip).
+            'medial'    — single vertex with smallest |X|.
+            'centroid'  — single vertex nearest to the parcel's mean 3-D position.
+        target_density (str): fsaverage density used to load surface coordinates when
+            mode != 'all'. Default '10k'.
+        surface (str): Surface geometry for coordinates. Default 'pial'.
 
     Returns:
         np.ndarray: 0-indexed vertex indices within the specified hemisphere half.
+            Length > 1 for mode='all'; length 1 for all other modes.
     """
+    _VALID_MODES = {
+        "all", "posterior", "anterior", "inferior",
+        "superior", "lateral", "medial", "centroid",
+    }
+    if mode not in _VALID_MODES:
+        raise ValueError(f"mode={mode!r} not recognised. Choose from {sorted(_VALID_MODES)}")
+
     # Look up the parcel index for the requested region name
     row = labels_df[labels_df["Aggregate Label"] == region_name]
     if len(row) == 0:
@@ -908,7 +1264,38 @@ def get_seed_vertices_from_atlas(atlas_arr, labels_df, region_name, hemi="lh"):
 
     # Account for bilateral label convention (LH=label, RH=label+1000)
     mask = (hemi_atlas == parcel_idx) | (hemi_atlas == parcel_idx + 1000)
-    return np.where(mask)[0]
+    all_verts = np.where(mask)[0]
+
+    if mode == "all" or len(all_verts) == 0:
+        return all_verts
+
+    # Load hemisphere surface coordinates for single-vertex selection
+    from neuromaps.datasets import fetch_fsaverage
+
+    surfaces = fetch_fsaverage(density=target_density)
+    hemi_idx = 0 if hemi == "lh" else 1
+    surf_img = nib.load(surfaces[surface][hemi_idx])
+    coords = surf_img.darrays[0].data  # (n_verts, 3): X, Y, Z in mm
+
+    parcel_coords = coords[all_verts]  # (n_parcel_verts, 3)
+
+    if mode == "posterior":
+        chosen = np.argmin(parcel_coords[:, 1])   # most negative Y
+    elif mode == "anterior":
+        chosen = np.argmax(parcel_coords[:, 1])   # most positive Y
+    elif mode == "inferior":
+        chosen = np.argmin(parcel_coords[:, 2])   # most negative Z
+    elif mode == "superior":
+        chosen = np.argmax(parcel_coords[:, 2])   # most positive Z
+    elif mode == "lateral":
+        chosen = np.argmax(np.abs(parcel_coords[:, 0]))   # largest |X|
+    elif mode == "medial":
+        chosen = np.argmin(np.abs(parcel_coords[:, 0]))   # smallest |X|
+    elif mode == "centroid":
+        centroid = parcel_coords.mean(axis=0)
+        chosen = np.argmin(np.linalg.norm(parcel_coords - centroid, axis=1))
+
+    return all_verts[chosen : chosen + 1]  # return as length-1 array
 
 
 def _dist_calc(surf, cortex, source_nodes):
@@ -1058,7 +1445,7 @@ def create_voronoi_zones(
 
     zone_assignments = {}
 
-    for label in np.unique(labels):
+    for label in tqdm(np.unique(labels), desc="Computing Voronoi zones", unit="parcel"):
         # Collect all parcel vertices — bilateral convention: label and label+1000
         parcel_mask = (atlas == label) | (atlas == label + 1000)
         region_idx = np.where(parcel_mask)[0]
@@ -1101,100 +1488,281 @@ def create_voronoi_zones(
     return zone_assignments
 
 
-def create_geodesic_bins(
-    atlas, labels, distances, n_bins=5, target_density="10k", surface="pial"
-):
-    """Bin parcel vertices into distance-ordered spatially contiguous zones.
+def recommend_n_nodes_per_bin(atlas, labels, distances, target_n_bins=5, percentile=50):
+    """Return n_nodes_per_bin that achieves ~target_n_bins bins for a typical parcel.
 
-    Combines create_voronoi_zones (spatial contiguity) with geodesic distance
-    ordering. The two steps are separated: distances are used only to pick
-    representative zone seeds and to order the resulting zones; zone assignment
-    itself is purely topological.
+    Computes the number of valid (non-medial-wall) vertices per parcel and returns
+    the n_nodes_per_bin value that would yield target_n_bins bins for the parcel at
+    the given percentile of the size distribution.
 
-    Algorithm (per parcel):
-      1. Sort valid (non-inf) parcel vertices by dist_from_seed.
-      2. Select the median vertex of each equal-size distance bucket as the zone seed.
-      3. Call create_voronoi_zones with these seeds → spatially contiguous zone IDs.
-      4. Rank zones by mean dist_from_seed → rename to bin indices 0..n_bins-1.
+    Useful for choosing n_nodes_per_bin so that differently-sized parcels all produce
+    approximately the same number of bins, rather than having small parcels collapse
+    to 1 bin.
 
     Args:
         atlas (np.ndarray): Shape (n_lh + n_rh,). Full bilateral atlas array.
-        labels (array-like): Parcel indices to process.
-        distances (np.ndarray): Shape (n_lh + n_rh,). Per-vertex geodesic distances
-            from a global seed region. Build by concatenating two
-            compute_geodesic_distance outputs (LH then RH). Medial wall = np.inf.
-        n_bins (int): Bins per parcel. Default 5.
-        target_density (str): fsaverage density. Default '10k'.
+        labels (array-like): Parcel indices to consider.
+        distances (np.ndarray): Shape (n_lh + n_rh,). Per-vertex geodesic distances.
+            Medial wall = np.inf (excluded from count).
+        target_n_bins (int): Desired number of bins. Default 5.
+        percentile (float): Percentile of the parcel size distribution to target.
+            50 = median parcel. Use lower values (e.g. 25) to ensure even the
+            smallest parcels get target_n_bins bins. Default 50.
+
+    Returns:
+        int: Recommended n_nodes_per_bin value.
+    """
+    distances = np.asarray(distances, dtype=float)
+    counts = []
+    for label in np.unique(labels):
+        parcel_mask = (atlas == label) | (atlas == label + 1000)
+        region_idx = np.where(parcel_mask)[0]
+        if len(region_idx) == 0:
+            continue
+        n_valid = int(np.sum(np.isfinite(distances[region_idx])))
+        if n_valid > 0:
+            counts.append(n_valid)
+    if not counts:
+        return target_n_bins
+    target_count = float(np.percentile(counts, percentile))
+    return max(1, int(target_count // target_n_bins))
+
+
+def _create_radial_bins(
+    atlas,
+    unique_labels,
+    n_bins=5,
+    n_nodes_per_bin=None,
+    label_groups=None,
+    target_density="10k",
+    surface="pial",
+):
+    """Bin parcel vertices into equal angular sectors around the parcel centroid.
+
+    Internal helper called by create_geodesic_bins when bin_mode='radial'.
+    Bins are defined by dividing [0, 2π) into n_bins equal sectors based on the
+    angle each vertex makes relative to the parcel centroid in a local tangent plane.
+    This produces stripe-like patterns across a parcel rather than concentric rings.
+
+    Args:
+        atlas (np.ndarray): Shape (n_lh + n_rh,). Full bilateral atlas.
+        unique_labels (array-like): Unique parcel indices to process.
+        n_bins (int): Number of angular sectors. Default 5.
+        n_nodes_per_bin (int or None): If set, n_bins = max(1, n_verts // n_nodes_per_bin).
+        label_groups (dict or None): group_name -> list[int] for cross-parcel pooling.
+        target_density (str): fsaverage surface density. Default '10k'.
         surface (str): Surface geometry. Default 'pial'.
 
     Returns:
-        tuple: (bin_assignments, bin_centers)
-            bin_assignments (dict): label -> (vertex_indices, bin_array)
-                bin_array: int array (0..n_bins-1) per vertex; -1 for medial wall
-            bin_centers (dict): label -> np.ndarray shape (n_bins,)
-                Mean geodesic distance (mm) from global seed per bin. NaN for empty.
+        tuple: (bin_assignments, bin_centers) — same contract as create_geodesic_bins.
+            bin_centers contains mean angle (radians) per sector.
     """
-    distances = np.asarray(distances, dtype=float)
-    unique_labels = np.unique(labels)
+    from neuromaps.datasets import fetch_fsaverage
 
-    # --- Step 1: Select one representative zone seed per bin per parcel ---
-    # Seed = median vertex of each equal-size bucket when sorted by dist_from_seed
-    zone_seeds_per_label = {}
-    labels_to_process = []
+    surfaces = fetch_fsaverage(density=target_density)
+    n_hemi = atlas.shape[0] // 2
 
+    # Load both hemisphere coordinates once
+    def _load_coords(hemi_idx):
+        img = nib.load(surfaces[surface][hemi_idx])
+        return img.darrays[0].data  # (n_verts, 3)
+
+    lh_coords = _load_coords(0)
+    rh_coords = _load_coords(1)
+
+    # Full bilateral coordinate array aligned with the atlas
+    all_coords = np.vstack([lh_coords, rh_coords])
+
+    # Build group membership lookup
+    label_to_group = {}
+    if label_groups is not None:
+        for group_name, group_labels in label_groups.items():
+            for lbl in group_labels:
+                label_to_group[int(lbl)] = group_name
+
+    # Accumulate group region indices
+    group_region_idx = {}
+    ungrouped = []
     for label in unique_labels:
         parcel_mask = (atlas == label) | (atlas == label + 1000)
         region_idx = np.where(parcel_mask)[0]
         if len(region_idx) == 0:
             continue
-
-        # Only use finite-distance vertices (exclude medial wall) for seed selection
-        region_dist = distances[region_idx]
-        valid_idx = region_idx[np.isfinite(region_dist)]
-
-        if len(valid_idx) == 0:
-            continue
-        elif len(valid_idx) < n_bins:
-            # Too few valid vertices: collapse to a single zone assigned to bin 0
-            zone_seeds_per_label[label] = valid_idx[:1]
+        group_name = label_to_group.get(int(label))
+        if group_name is not None:
+            existing = group_region_idx.get(group_name, np.array([], dtype=int))
+            group_region_idx[group_name] = np.concatenate([existing, region_idx])
         else:
-            # Sort by distance, then take the bucket midpoint vertex as seed
-            sorted_valid = valid_idx[np.argsort(distances[valid_idx])]
-            bucket_size = len(sorted_valid) // n_bins
-            zone_seeds_per_label[label] = np.array(
-                [
-                    sorted_valid[k * bucket_size + bucket_size // 2]
-                    for k in range(n_bins)
-                ]
-            )
-        labels_to_process.append(label)
+            ungrouped.append((label, region_idx))
 
-    # --- Step 2: Assign vertices to spatially contiguous Voronoi zones ---
-    zone_assignments = create_voronoi_zones(
-        atlas,
-        labels_to_process,
-        zone_seeds_per_label,
-        target_density=target_density,
-        surface=surface,
-    )
+    def _radial_for_region(key, region_idx):
+        """Compute radial bins for one parcel or group."""
+        coords = all_coords[region_idx]  # (n, 3)
 
-    # --- Step 3: Order zone IDs by mean geodesic distance → final bin indices ---
+        k_bins = (
+            max(1, len(region_idx) // n_nodes_per_bin)
+            if n_nodes_per_bin is not None
+            else n_bins
+        )
+
+        # Centroid and displacement vectors
+        centroid = coords.mean(axis=0)
+        disp = coords - centroid  # (n, 3)
+
+        # Local tangent plane: build two orthonormal basis vectors in the plane
+        # perpendicular to the mean outward normal (estimated via SVD of displacements).
+        _, _, Vt = np.linalg.svd(disp, full_matrices=False)
+        # Vt rows are principal components; last row is most-normal direction
+        normal = Vt[-1]  # (3,) — approximate surface normal at centroid
+
+        # Choose two arbitrary axes in the tangent plane
+        # Use the first two principal components of the displacement cloud
+        axis1 = Vt[0]  # (3,) largest variation direction
+        axis2 = Vt[1]  # (3,) second variation direction
+
+        # Project displacements onto tangent plane
+        u = disp @ axis1  # (n,)
+        v = disp @ axis2  # (n,)
+
+        # Compute angle in [0, 2π)
+        angles = np.arctan2(v, u) % (2 * np.pi)
+
+        # Assign to equal angular sectors
+        sector_width = 2 * np.pi / k_bins
+        bins = (angles / sector_width).astype(int)
+        bins = np.clip(bins, 0, k_bins - 1)
+
+        # Bin centers = mean angle per sector
+        centers = np.array(
+            [
+                float(np.mean(angles[bins == b])) if np.any(bins == b) else float(b * sector_width + sector_width / 2)
+                for b in range(k_bins)
+            ]
+        )
+
+        return (region_idx, bins), centers
+
     bin_assignments = {}
     bin_centers = {}
 
-    for label in labels_to_process:
-        if label not in zone_assignments:
-            continue
+    for label, region_idx in ungrouped:
+        (ri, bins), centers = _radial_for_region(label, region_idx)
+        bin_assignments[label] = (ri, bins)
+        bin_centers[label] = centers
 
-        parcel_mask = (atlas == label) | (atlas == label + 1000)
-        region_idx = np.where(parcel_mask)[0]
+    for group_name, region_idx in group_region_idx.items():
+        (ri, bins), centers = _radial_for_region(group_name, region_idx)
+        bin_assignments[group_name] = (ri, bins)
+        bin_centers[group_name] = centers
+
+    return bin_assignments, bin_centers
+
+
+def create_geodesic_bins(
+    atlas,
+    labels,
+    distances,
+    n_bins=5,
+    n_nodes_per_bin=None,
+    label_groups=None,
+    bin_mode="geodesic",
+    target_density="10k",
+    surface="pial",
+):
+    """Bin parcel vertices into spatially contiguous zones.
+
+    Two binning strategies are available via bin_mode:
+
+    **geodesic** (default): bins are ordered by distance from a global seed region.
+      Combines create_voronoi_zones (spatial contiguity) with geodesic distance ordering.
+      Algorithm (per parcel/group):
+        1. Sort valid (non-inf) parcel vertices by dist_from_seed, per hemisphere.
+        2. Select the median vertex of each equal-size distance bucket as the zone seed —
+           independently for LH and RH so each hemisphere always has local seeds.
+        3. Call create_voronoi_zones with all seeds → spatially contiguous zone IDs.
+        4. Sort zones by mean dist_from_seed → rename to bin indices 0..k_bins_eff-1.
+           k_bins_eff is clamped to prevent empty bins.
+
+    **radial**: bins are angular sectors (stripes) around the parcel centroid, independent
+      of the global seed. Useful for visualising spatial patterns across a region rather
+      than along a gradient.
+      Algorithm (per parcel/group):
+        1. Load hemisphere surface coordinates; compute each parcel vertex's displacement
+           from the parcel centroid.
+        2. Project displacements onto a local tangent plane (orthogonal to the centroid
+           normal estimated from the mean displacement direction).
+        3. Compute angle in [0, 2π); assign to one of n_bins equal angular sectors.
+           bin_centers for radial mode contains the mean angle (radians) per sector.
+
+    Args:
+        atlas (np.ndarray): Shape (n_lh + n_rh,). Full bilateral atlas array.
+        labels (array-like): Parcel indices to process.
+        distances (np.ndarray): Shape (n_lh + n_rh,). Per-vertex geodesic distances
+            from a global seed region. Medial wall = np.inf.
+            Only used when bin_mode='geodesic'.
+        n_bins (int): Bins per parcel. Default 5. Ignored when n_nodes_per_bin is set.
+        n_nodes_per_bin (int or None): If set, n_bins is computed per parcel/group as
+            max(1, n_valid_vertices // n_nodes_per_bin). Default None.
+        label_groups (dict or None): Optional group_name -> list[int] for cross-parcel
+            pooling (e.g. {'MD': [8, ..., 27]}). Default None.
+        bin_mode (str): 'geodesic' (default) or 'radial'. See above.
+        target_density (str): fsaverage density. Default '10k'.
+        surface (str): Surface geometry. Default 'pial'.
+
+    Returns:
+        tuple: (bin_assignments, bin_centers)
+            bin_assignments (dict): key -> (vertex_indices, bin_array)
+                key is int label (ungrouped) or str group name (grouped).
+                bin_array: int array (0..n_bins_eff-1) per vertex; -1 for medial wall.
+            bin_centers (dict): key -> np.ndarray shape (n_bins_eff,)
+                geodesic: mean geodesic distance (mm) per bin.
+                radial: mean angle (radians in [0, 2π)) per sector.
+    """
+    if bin_mode not in ("geodesic", "radial"):
+        raise ValueError(f"bin_mode must be 'geodesic' or 'radial', got {bin_mode!r}")
+
+    distances = np.asarray(distances, dtype=float)
+    unique_labels = np.unique(labels)
+
+    # --- Radial (angular sector) binning — early return, no Voronoi needed ---
+    if bin_mode == "radial":
+        return _create_radial_bins(
+            atlas,
+            unique_labels,
+            n_bins=n_bins,
+            n_nodes_per_bin=n_nodes_per_bin,
+            label_groups=label_groups,
+            target_density=target_density,
+            surface=surface,
+        )
+    n_hemi = atlas.shape[0] // 2  # LH/RH split index in the concatenated atlas
+
+    def _pick_seeds(valid_idx, k_bins):
+        """Pick k_bins seeds from valid_idx (already sorted by distance)."""
+        if len(valid_idx) == 0:
+            return np.array([], dtype=int)
+        if len(valid_idx) < k_bins:
+            return valid_idx[:1]
+        bucket_size = len(valid_idx) // k_bins
+        return np.array(
+            [valid_idx[k * bucket_size + bucket_size // 2] for k in range(k_bins)]
+        )
+
+    def _zones_to_bins(region_idx, zone_ids, n_zones, k_bins):
+        """Map Voronoi zone IDs to ordered bin indices 0..k_bins_eff-1.
+
+        Sorts all zones by mean geodesic distance, then splits into k_bins_eff
+        equal groups where k_bins_eff = min(k_bins, n_finite_zones). This guarantees
+        monotonically increasing bin centers and no empty bins.
+
+        Returns:
+            bins (np.ndarray): bin index per entry in region_idx; -1 for medial wall
+            centers (np.ndarray): mean geodesic distance per bin (length k_bins_eff)
+            k_bins_eff (int): actual number of bins produced
+        """
         region_dist = distances[region_idx]
         valid_mask = np.isfinite(region_dist)
 
-        _, zone_ids = zone_assignments[label]  # zone_ids is aligned to region_idx
-        n_zones = len(zone_seeds_per_label[label])
-
-        # Rank zones by their mean distance from global seed; closest zone → bin 0
         zone_mean_dist = np.array(
             [
                 (
@@ -1205,29 +1773,197 @@ def create_geodesic_bins(
                 for k in range(n_zones)
             ]
         )
-        zone_to_bin = {z: b for b, z in enumerate(np.argsort(zone_mean_dist))}
 
-        # Remap zone IDs to ordered bin indices; -1 (medial wall) stays -1
+        # Sort finite zones by mean distance, then split into k_bins_eff groups.
+        # Clamp k_bins_eff to n_finite_zones to prevent empty bins.
+        finite_sorted = sorted(
+            [z for z in range(n_zones) if np.isfinite(zone_mean_dist[z])],
+            key=lambda z: zone_mean_dist[z],
+        )
+        n_finite = len(finite_sorted)
+        k_bins_eff = min(k_bins, n_finite) if n_finite > 0 else 1
+
+        zone_to_bin = {}
+        for rank, z in enumerate(finite_sorted):
+            zone_to_bin[z] = min(int(rank * k_bins_eff // max(n_finite, 1)), k_bins_eff - 1)
+        for z in range(n_zones):
+            zone_to_bin.setdefault(z, -1)
+
         bins = np.where(
-            zone_ids >= 0, np.vectorize(lambda z: zone_to_bin.get(z, -1))(zone_ids), -1
+            zone_ids >= 0,
+            np.vectorize(lambda z: zone_to_bin.get(z, -1))(zone_ids),
+            -1,
         ).astype(int)
 
-        # Bin centers = mean geodesic distance (mm) for vertices in each bin
         centers = np.array(
             [
-                (
-                    float(np.mean(region_dist[(bins == b) & valid_mask]))
-                    if np.any((bins == b) & valid_mask)
-                    else np.nan
-                )
-                for b in range(n_bins)
+                float(np.mean(region_dist[(bins == b) & valid_mask]))
+                for b in range(k_bins_eff)
             ]
         )
+        return bins, centers, k_bins_eff
 
-        bin_assignments[label] = (region_idx, bins)
-        bin_centers[label] = centers
+    # --- Build group membership lookup ---
+    # label_to_group: parcel_label (int) -> group_name (str)
+    label_to_group = {}
+    if label_groups is not None:
+        for group_name, group_labels in label_groups.items():
+            for lbl in group_labels:
+                label_to_group[int(lbl)] = group_name
+
+    # --- Step 1: Select representative zone seeds per parcel/group ---
+    # Seeds are chosen independently per hemisphere so that each hemisphere
+    # always has local seeds and RH vertices are never left without assignment.
+    zone_seeds_per_key = {}   # key (int label or str group) -> seed array
+    n_bins_per_key = {}        # key -> k_bins (before clamping)
+    # For groups, accumulate vertex indices across all member labels
+    group_region_idx = {}     # group_name -> concatenated region_idx
+
+    for label in tqdm(unique_labels, desc="Selecting bin seeds", unit="parcel"):
+        parcel_mask = (atlas == label) | (atlas == label + 1000)
+        region_idx = np.where(parcel_mask)[0]
+        if len(region_idx) == 0:
+            continue
+
+        group_name = label_to_group.get(int(label))
+        if group_name is not None:
+            # Accumulate for group processing below
+            existing = group_region_idx.get(group_name, np.array([], dtype=int))
+            group_region_idx[group_name] = np.concatenate([existing, region_idx])
+            continue
+
+        # Ungrouped parcel: process individually
+        region_dist = distances[region_idx]
+        valid_idx = region_idx[np.isfinite(region_dist)]
+        if len(valid_idx) == 0:
+            continue
+
+        if n_nodes_per_bin is not None:
+            k_bins = max(1, len(valid_idx) // n_nodes_per_bin)
+        else:
+            k_bins = n_bins
+
+        valid_lh = valid_idx[valid_idx < n_hemi]
+        valid_rh = valid_idx[valid_idx >= n_hemi]
+        valid_lh_sorted = valid_lh[np.argsort(distances[valid_lh])] if len(valid_lh) else valid_lh
+        valid_rh_sorted = valid_rh[np.argsort(distances[valid_rh])] if len(valid_rh) else valid_rh
+
+        seeds = np.concatenate([
+            _pick_seeds(valid_lh_sorted, k_bins),
+            _pick_seeds(valid_rh_sorted, k_bins),
+        ])
+        zone_seeds_per_key[label] = seeds
+        n_bins_per_key[label] = k_bins
+
+    # Process groups: pool all member vertices, pick seeds from pooled set
+    for group_name, region_idx in group_region_idx.items():
+        region_dist = distances[region_idx]
+        valid_idx = region_idx[np.isfinite(region_dist)]
+        if len(valid_idx) == 0:
+            continue
+
+        if n_nodes_per_bin is not None:
+            k_bins = max(1, len(valid_idx) // n_nodes_per_bin)
+        else:
+            k_bins = n_bins
+
+        valid_lh = valid_idx[valid_idx < n_hemi]
+        valid_rh = valid_idx[valid_idx >= n_hemi]
+        valid_lh_sorted = valid_lh[np.argsort(distances[valid_lh])] if len(valid_lh) else valid_lh
+        valid_rh_sorted = valid_rh[np.argsort(distances[valid_rh])] if len(valid_rh) else valid_rh
+
+        seeds = np.concatenate([
+            _pick_seeds(valid_lh_sorted, k_bins),
+            _pick_seeds(valid_rh_sorted, k_bins),
+        ])
+        zone_seeds_per_key[group_name] = seeds
+        n_bins_per_key[group_name] = k_bins
+
+    # --- Step 2: Assign vertices to spatially contiguous Voronoi zones ---
+    # create_voronoi_zones expects integer label keys; run ungrouped and grouped separately.
+    ungrouped_keys = [k for k in zone_seeds_per_key if isinstance(k, (int, np.integer))]
+    grouped_keys = [k for k in zone_seeds_per_key if isinstance(k, str)]
+
+    # For ungrouped: pass the atlas + label int keys directly
+    zone_assignments_ug = create_voronoi_zones(
+        atlas,
+        ungrouped_keys,
+        {k: zone_seeds_per_key[k] for k in ungrouped_keys},
+        target_density=target_density,
+        surface=surface,
+    ) if ungrouped_keys else {}
+
+    # For groups: build a temporary single-label atlas to reuse create_voronoi_zones
+    zone_assignments_gr = {}
+    for group_name in grouped_keys:
+        # Build a temporary atlas where all group members share label=1
+        temp_atlas = np.zeros_like(atlas)
+        region_idx = group_region_idx[group_name]
+        temp_atlas[region_idx] = 1
+        result = create_voronoi_zones(
+            temp_atlas,
+            [1],
+            {1: zone_seeds_per_key[group_name]},
+            target_density=target_density,
+            surface=surface,
+        )
+        if 1 in result:
+            zone_assignments_gr[group_name] = result[1]
+
+    # --- Step 3: Order zone IDs by mean geodesic distance → final bin indices ---
+    bin_assignments = {}
+    bin_centers = {}
+
+    for key in tqdm(ungrouped_keys, desc="Ordering bins", unit="parcel"):
+        if key not in zone_assignments_ug:
+            continue
+        k_bins = n_bins_per_key[key]
+        parcel_mask = (atlas == key) | (atlas == key + 1000)
+        region_idx = np.where(parcel_mask)[0]
+        _, zone_ids = zone_assignments_ug[key]
+        n_zones = len(zone_seeds_per_key[key])
+        bins, centers, _ = _zones_to_bins(region_idx, zone_ids, n_zones, k_bins)
+        bin_assignments[key] = (region_idx, bins)
+        bin_centers[key] = centers
+
+    for group_name in tqdm(grouped_keys, desc="Ordering group bins", unit="group"):
+        if group_name not in zone_assignments_gr:
+            continue
+        k_bins = n_bins_per_key[group_name]
+        region_idx = group_region_idx[group_name]
+        _, zone_ids = zone_assignments_gr[group_name]
+        n_zones = len(zone_seeds_per_key[group_name])
+        bins, centers, _ = _zones_to_bins(region_idx, zone_ids, n_zones, k_bins)
+        bin_assignments[group_name] = (region_idx, bins)
+        bin_centers[group_name] = centers
 
     return bin_assignments, bin_centers
+
+
+def recommend_n_nodes_per_bin(atlas, labels, distances, target_n_bins=5, percentile=50):
+    """Return n_nodes_per_bin so the N-th percentile parcel gets ~target_n_bins bins.
+
+    Args:
+        atlas (np.ndarray): Shape (n_verts,). Atlas parcel index array.
+        labels (array-like): Parcel indices to consider.
+        distances (np.ndarray): Per-vertex geodesic distances (inf = medial wall).
+        target_n_bins (int): Desired number of bins for the target-percentile parcel. Default 5.
+        percentile (float): Which parcel size percentile to target. Default 50 (median).
+
+    Returns:
+        int: Recommended n_nodes_per_bin value.
+    """
+    sizes = []
+    for label in np.unique(labels):
+        parcel_mask = (atlas == label) | (atlas == label + 1000)
+        region_idx = np.where(parcel_mask)[0]
+        n_valid = int(np.sum(np.isfinite(distances[region_idx])))
+        if n_valid > 0:
+            sizes.append(n_valid)
+    if not sizes:
+        return 1
+    median_size = int(np.percentile(sizes, percentile))
+    return max(1, median_size // target_n_bins)
 
 
 def data_to_parcel_geodesic(
@@ -1236,10 +1972,14 @@ def data_to_parcel_geodesic(
     labels,
     distances,
     n_bins=5,
+    n_nodes_per_bin=None,
+    label_groups=None,
     target_density="10k",
     surface="pial",
     mask=None,
     coverage_threshold=0.5,
+    bin_assignments=None,
+    bin_centers=None,
 ):
     """Convert vertex-wise data to spatially-binned parcels using geodesic zone bins.
 
@@ -1252,7 +1992,11 @@ def data_to_parcel_geodesic(
         labels (array-like): Parcel indices to process.
         distances (np.ndarray): Shape (n_verts,). Per-vertex geodesic distances from
             the seed region (concatenate two compute_geodesic_distance outputs).
-        n_bins (int): Bins per parcel. Default 5.
+        n_bins (int): Bins per parcel. Default 5. Ignored when n_nodes_per_bin is set.
+        n_nodes_per_bin (int or None): If set, n_bins is computed per parcel as
+            max(1, n_valid_vertices // n_nodes_per_bin). Default None.
+        label_groups (dict or None): Optional group_name -> list[int] for cross-parcel
+            pooling. See create_geodesic_bins for details. Default None.
         target_density (str): fsaverage density. Default '10k'.
         surface (str): Surface geometry. Default 'pial'.
         mask (np.ndarray or None): Binary vertex mask (1=valid). None = all included.
@@ -1260,34 +2004,33 @@ def data_to_parcel_geodesic(
             unmasked for the parcel to appear in output. Default 0.5.
 
     Returns:
-        pd.DataFrame: One row per (parcel, bin) pair. Columns:
-            label       int    Parcel index
-            bin         int    Bin index (0 = closest to seed, N-1 = farthest)
-            bin_label   str    'geodesic_1' through 'geodesic_N' (1-indexed)
-            bin_center  float  Mean geodesic distance (mm) from seed for this bin
-            value       float  Mean data value of unmasked vertices in this bin
-            coverage    float  Fraction of parcel vertices that are unmasked
+        pd.DataFrame: One row per (parcel/group, bin) pair. Columns:
+            label       int/str  Parcel index (int) or group name (str)
+            bin         int      Bin index (0 = closest to seed, N-1 = farthest)
+            bin_label   str      'geodesic_1' through 'geodesic_N' (1-indexed)
+            bin_center  float    Mean geodesic distance (mm) from seed for this bin
+            value       float    Mean data value of unmasked vertices in this bin
+            coverage    float    Fraction of parcel vertices that are unmasked
+            n_voxels    int      Number of unmasked vertices contributing to this bin
     """
     if atlas.ndim > 1:
         atlas = atlas.reshape(-1)
 
     unique_labels = np.unique(labels)
-    bin_assignments, bin_centers = create_geodesic_bins(
-        atlas,
-        unique_labels,
-        distances,
-        n_bins=n_bins,
-        target_density=target_density,
-        surface=surface,
-    )
+    if bin_assignments is None or bin_centers is None:
+        bin_assignments, bin_centers = create_geodesic_bins(
+            atlas,
+            unique_labels,
+            distances,
+            n_bins=n_bins,
+            n_nodes_per_bin=n_nodes_per_bin,
+            label_groups=label_groups,
+            target_density=target_density,
+            surface=surface,
+        )
 
     rows = []
-    for label in unique_labels:
-        if label not in bin_assignments:
-            continue
-
-        region_idx, bins = bin_assignments[label]
-
+    for key, (region_idx, bins) in bin_assignments.items():
         # Region-level coverage gate — same logic as data_to_parcel
         coverage = (
             float(np.sum(mask[region_idx]) / len(region_idx))
@@ -1297,9 +2040,10 @@ def data_to_parcel_geodesic(
         if coverage < coverage_threshold:
             continue
 
-        centers = bin_centers[label]
+        centers = bin_centers[key]
+        k_bins = len(centers)
 
-        for b in range(n_bins):
+        for b in range(k_bins):
             # Gather vertices in this bin; bin == -1 (medial wall) never matches b >= 0
             bin_verts = region_idx[bins == b]
             if len(bin_verts) == 0:
@@ -1311,12 +2055,13 @@ def data_to_parcel_geodesic(
 
             rows.append(
                 {
-                    "label": label,
+                    "label": key,
                     "bin": b,
                     "bin_label": f"geodesic_{b + 1}",  # 1-indexed for readability
                     "bin_center": float(centers[b]),
                     "value": float(np.nanmean(data[bin_verts])),
                     "coverage": coverage,
+                    "n_voxels": len(bin_verts),  # unmasked vertices in this bin
                 }
             )
 

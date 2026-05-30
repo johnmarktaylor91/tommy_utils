@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<atlas version="1.0">
+  <header>
+    <name>Maastricht Functional Atlas</name>
+    <type>Probabilistic</type>
+    <images>
+      <imagefile>/Maastricht/Maastricht-fAtlas-prob-1mm</imagefile>
+      <summaryimagefile>/Maastricht/Maastricht-fAtlas-maxprob-1mm-3nnr</summaryimagefile>
+    </images>
+  </header>
+  <data>
+<label index="0" x="67" y="38" z="27">lh_mFus_faces</label>
+<label index="1" x="64" y="40" z="27">lh_pFus_faces</label>
+<label index="2" x="64" y="34" z="27">lh_IOG_faces</label>
+<label index="3" x="63" y="22" z="29">lh_OTS_bodies</label>
+<label index="4" x="67" y="38" z="27">lh_ITG_bodies</label>
+<label index="5" x="68" y="26" z="35">lh_MTG_bodies</label>
+<label index="6" x="69" y="32" z="41">lh_LOS_bodies</label>
+<label index="7" x="65" y="23" z="41">lh_pOTS_characters</label>
+<label index="8" x="66" y="31" z="30">lh_IOS_haracters</label>
+<label index="9" x="63" y="21" z="31">lh_CoS_places</label>
+<label index="10" x="58" y="39" z="32">lh_hMT_motion</label>
+<label index="11" x="66" y="27" z="39">lh_v1d_retinotopic</label>
+<label index="12" x="48" y="15" z="36">lh_v2d_retinotopic</label>
+<label index="13" x="52" y="12" z="41">lh_v3d_retinotopic</label>
+<label index="14" x="57" y="15" z="41">lh_v1v_retinotopic</label>
+<label index="15" x="47" y="19" z="33">lh_v2v_retinotopic</label>
+<label index="16" x="49" y="22" z="30">lh_v3v_retinotopic</label>
+<label index="17" x="54" y="23" z="29">rh_mFus_faces</label>
+<label index="18" x="24" y="43" z="26">rh_pFus_faces </label>
+<label index="19" x="24" y="33" z="28">rh_IOG_faces</label>
+<label index="20" x="25" y="22" z="30">rh_OTS_bodies</label>
+<label index="21" x="23" y="39" z="28">rh_ITG_bodies</label>
+<label index="22" x="21" y="28" z="33">rh_MTG_bodies</label>
+<label index="23" x="19" y="32" z="40">rh_LOS_bodies</label>
+<label index="24" x="21" y="26" z="40">rh_CoS_places</label>
+<label index="25" x="31" y="40" z="32">rh_TOS_places</label>
+<label index="26" x="27" y="22" z="46">rh_hMT_motion</label>
+<label index="27" x="22" y="29" z="38">rh_v1d_retinotopic</label>
+<label index="28" x="40" y="15" z="37">rh_v2d_retinotopic</label>
+<label index="29" x="38" y="14" z="42">rh_v3d_retinotopic</label>
+<label index="30" x="32" y="15" z="44">rh_v1v_retinotopic</label>
+<label index="31" x="41" y="20" z="35">rh_v2v_retinotopic</label>
+<label index="32" x="40" y="22" z="32">rh_v3v_retinotopic</label>
+
+  </data>
+</atlas>

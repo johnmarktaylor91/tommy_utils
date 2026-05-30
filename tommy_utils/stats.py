@@ -12,12 +12,14 @@ from typing import Callable, List, Optional
 
 import numpy as np
 from scipy import stats
+from scipy.optimize import curve_fit
+from sklearn.metrics import r2_score
 from statsmodels.stats.multitest import multipletests
+import pandas as pd
 
 ############################
 #### TRANSFORMATIONS #######
 ############################
-
 
 def log_odds(x: np.ndarray) -> np.ndarray:
     """Compute log-odds transformation.
@@ -472,3 +474,208 @@ def pvalue_threshold(observed, p_values, alpha=0.05):
     observed = observed_flat.reshape(observed.shape)
 
     return observed
+
+
+######################################
+###### CURVE FITTING FUNCTIONS #######
+######################################
+
+def sigmoid(x, asym, xmid, scal):
+    """
+    3-parameter logistic sigmoid with numerical overflow protection.
+    
+    Parameters:
+        - asym: The ceiling (maximum value).
+        - xmid: The horizontal offset (inflection point).
+        - scal: The growth rate/slope (width of the transition).
+    
+    y = asym / (1 + exp((xmid - x) / scal))
+
+    Returns:
+        - np.ndarray: Sigmoid-transformed array
+    """
+    exponent = np.clip((xmid - x) / scal, -500, 500)
+    return asym / (1 + np.exp(exponent))
+
+def fit_sigmoid(x, y):
+    """Fit a 3-parameter logistic sigmoid matching R's ``nls() + SSlogis``.
+
+    Uses SSlogis-style initialization (logit-linearization) and
+    Levenberg-Marquardt optimization (unbounded), matching R's default
+    Gauss-Newton approach for ``nls()``.  Enforces positive ``scal``
+    (increasing sigmoid) to match R's SSlogis convention.
+
+    Falls back to Trust-Region Reflective with ``scal > 0`` bounds if
+    LM fails or produces a decreasing sigmoid.
+
+    Parameters
+    ----------
+    x, y : array-like
+        Independent and dependent variables.
+
+    Returns
+    -------
+    dict
+        ``{'params': {'asym', 'xmid', 'scal'}, 'r2': float, 'success': True}``
+        on success, or ``{'success': False, 'error': str}`` on failure.
+    """
+    x, y = np.array(x, dtype=float), np.array(y, dtype=float)
+    sort_idx = np.argsort(x)
+    x, y = x[sort_idx], y[sort_idx]
+
+    p0 = _sslogis_init(x, y)
+
+    # --- Attempt 1: Levenberg-Marquardt (unbounded, like R's Gauss-Newton) ---
+    try:
+        popt, _ = curve_fit(sigmoid, x, y, p0=p0, method='lm', maxfev=10000)
+        if popt[2] < 0:
+            # Negative scal = decreasing sigmoid; fall through to bounded fit
+            raise ValueError("Negative scal")
+        r2 = r2_score(y, sigmoid(x, *popt))
+        return {
+            'params': {'asym': popt[0], 'xmid': popt[1], 'scal': popt[2]},
+            'r2': r2,
+            'success': True,
+        }
+    except Exception:
+        pass
+
+    # --- Attempt 2: TRF with scal > 0 bound (fallback) ---
+    try:
+        loose_bounds = (
+            [-np.inf, -np.inf, 1e-6],
+            [np.inf, np.inf, np.inf],
+        )
+        popt, _ = curve_fit(
+            sigmoid, x, y, p0=[abs(p) for p in p0],
+            bounds=loose_bounds, maxfev=10000,
+        )
+        r2 = r2_score(y, sigmoid(x, *popt))
+        return {
+            'params': {'asym': popt[0], 'xmid': popt[1], 'scal': popt[2]},
+            'r2': r2,
+            'success': True,
+        }
+    except Exception as e:
+        return {'success': False, 'error': str(e)}
+
+
+def _sslogis_init(x, y):
+    """Compute SSlogis-style starting values for a 3-parameter logistic.
+
+    Mirrors R's ``SSlogis`` self-starting algorithm
+    (``src/library/stats/R/zzModels.R``):
+
+    1. Shift *y* up only if any values are non-positive.
+    2. Divide by ``1.05 * max(y)`` to map into open interval (0, 1).
+    3. Logit-transform: ``log(z / (1 - z))``.
+    4. **Inverse** regression ``x ~ logit(z)`` — intercept = *xmid*,
+       slope = *scal* (matches R's ``lm(x ~ z)``).
+    5. Estimate *asym* as ``max(y)``.
+
+    Parameters
+    ----------
+    x, y : array-like
+        Independent / dependent variables (need not be sorted).
+
+    Returns
+    -------
+    list of float
+        ``[asym_init, xmid_init, scal_init]``
+    """
+    y_min, y_max = np.min(y), np.max(y)
+    if y_max < 1e-12 or (y_max - y_min) < 1e-12:
+        # Flat / near-zero data — fall back to simple heuristics
+        return [y_max, np.median(x), (np.max(x) - np.min(x)) * 0.1]
+
+    # Match R: shift up only if non-positive values exist
+    z = np.array(y, dtype=float)
+    if np.min(z) <= 0:
+        z = z - 1.05 * np.min(z)
+
+    # Divide by 1.05 * max (NOT min-max) — keeps z in open (0, 1)
+    z = z / (1.05 * np.max(z))
+    z = np.clip(z, 1e-6, 1 - 1e-6)
+
+    # Logit transform
+    logit_z = np.log(z / (1 - z))
+
+    # Inverse regression (matches R): x ~ logit(z)
+    # x = xmid + scal * logit(z)  →  intercept = xmid, slope = scal
+    slope, intercept, _, _, _ = stats.linregress(logit_z, x)
+
+    if abs(slope) < 1e-12:
+        scal_init = (np.max(x) - np.min(x)) * 0.1
+        xmid_init = np.median(x)
+    else:
+        scal_init = abs(slope)   # positive scal = increasing sigmoid (R convention)
+        xmid_init = intercept
+
+    asym_init = y_max
+    return [asym_init, xmid_init, scal_init]
+
+
+######################################
+########### (N)LME FUNCTIONS #########
+######################################
+
+def _hypothesis_to_contrast_vector(hypothesis, param_names):
+    """Convert a string hypothesis (sum of parameter names) to a numeric contrast vector.
+
+    Supports ``+`` and ``-`` between terms.  Each term must exactly match an
+    entry in *param_names* (the model's fixed-effect parameter index).
+    """
+    import re
+    vec = np.zeros(len(param_names))
+    # Tokenise: split into sign operators and term strings
+    tokens = re.split(r'\s*(\+|-)\s*', hypothesis.strip())
+    sign = 1.0
+    for tok in tokens:
+        tok = tok.strip()
+        if tok == '+':
+            sign = 1.0
+        elif tok == '-':
+            sign = -1.0
+        elif tok:
+            idx = list(param_names).index(tok)
+            vec[idx] += sign
+    return vec
+
+
+def posthoc_contrasts(mdf, contrast_dict, key='p_value'):
+    """
+    Computes specific t-tests from a fitted statsmodel.
+
+    *contrast_dict* maps human-readable labels to hypothesis specs.
+    Hypothesis values can be:
+      - A string of parameter names joined by ``+`` / ``-``
+        (e.g. ``'Intercept + C(task)[T.social]'``).
+      - A numpy array contrast vector (length = number of fixed effects).
+
+    Works with both OLS-family and MixedLM results.
+    """
+    results = []
+    for label, hypothesis in contrast_dict.items():
+        try:
+            if isinstance(hypothesis, str):
+                vec = _hypothesis_to_contrast_vector(
+                    hypothesis, mdf.fe_params.index
+                )
+            else:
+                vec = np.asarray(hypothesis)
+            if vec.ndim == 1:
+                vec = vec.reshape(1, -1)
+            t_test = mdf.t_test(vec)
+            results.append({
+                'Contrast': label,
+                'Estimate': float(t_test.effect[0]),
+                't_stat': float(t_test.tvalue[0][0]),
+                'p_value': float(t_test.pvalue),
+            })
+        except Exception as e:
+            print(f"Error in contrast {label}: {e}")
+
+    res_df = pd.DataFrame(results)
+    if len(res_df) > 0 and 'p_value' in res_df.columns:
+        _, res_df['p_adj'], _, _ = multipletests(res_df['p_value'], method='fdr_bh')
+    return res_df

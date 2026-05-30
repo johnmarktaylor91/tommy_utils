@@ -57,8 +57,11 @@ def figure_style(
         "legend.frameon": False,
     }
 
-    # Allow user to override rc defaults
-    rc_defaults.update(kwargs)
+    # Allow user to override rc defaults.
+    # Map convenience names to valid rcParam keys.
+    _rc_aliases = {'dpi': 'figure.dpi'}
+    for k, v in kwargs.items():
+        rc_defaults[_rc_aliases.get(k, k)] = v
 
     # Apply consistent Seaborn + Matplotlib theme
     sns.set_theme(style="ticks", context="paper", font=font, rc=rc_defaults)

@@ -1,0 +1,210 @@
+"""Tests for the visfAtlas loader in tommy_utils.fmri.atlas.
+
+Surface tests require neuromaps (and downloadable fsaverage data); they are
+skipped if neuromaps is unavailable. Helper and volume tests run with only
+nibabel/pandas and the packaged atlas files.
+"""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from tommy_utils.fmri.atlas import (
+    VISFATLAS_CATEGORIES,
+    VISFATLAS_REGIONS,
+    _build_visfatlas_surface_output,
+    _normalize_visfatlas_xml_name,
+    _region_to_category,
+    _resolve_visfatlas_regions,
+    load_visfatlas_atlas,
+)
+
+
+# --- Pure helper tests (no I/O) ---------------------------------------------
+
+
+def test_region_definitions_consistent():
+    """Surface regions are 17; every one belongs to a category.
+
+    The category map is a superset because it also covers volume-only
+    regions (e.g. TOS-places) absent from the surface .annot.
+    """
+    assert len(VISFATLAS_REGIONS) == 17
+    members = {r for ms in VISFATLAS_CATEGORIES.values() for r in ms}
+    assert set(VISFATLAS_REGIONS) <= members
+    # TOS-places is the one extra, volume-only region.
+    assert members - set(VISFATLAS_REGIONS) == {"TOS-places"}
+
+
+def test_resolve_regions_passthrough():
+    assert _resolve_visfatlas_regions(["mFus-faces", "hMT"]) == [
+        "mFus-faces",
+        "hMT",
+    ]
+
+
+def test_resolve_regions_expands_category():
+    assert _resolve_visfatlas_regions(["faces"]) == VISFATLAS_CATEGORIES["faces"]
+
+
+def test_resolve_regions_dedup_preserves_order():
+    # 'faces' expands to its members; the explicit duplicate is dropped.
+    result = _resolve_visfatlas_regions(["faces", "mFus-faces"])
+    assert result == VISFATLAS_CATEGORIES["faces"]
+
+
+def test_resolve_regions_unknown_raises():
+    with pytest.raises(ValueError):
+        _resolve_visfatlas_regions(["not-a-region"])
+
+
+def test_region_to_category():
+    assert _region_to_category("mFus-faces") == "faces"
+    assert _region_to_category("v1d") == "retinotopic"
+    assert _region_to_category("TOS-places") == "places"
+
+
+def test_normalize_xml_name():
+    assert _normalize_visfatlas_xml_name("lh_mFus_faces") == ("lh", "mFus-faces")
+    assert _normalize_visfatlas_xml_name("rh_TOS_places") == ("rh", "TOS-places")
+    # Category suffix dropped for motion / retinotopic regions.
+    assert _normalize_visfatlas_xml_name("lh_hMT_motion") == ("lh", "hMT")
+    assert _normalize_visfatlas_xml_name("rh_v1d_retinotopic") == ("rh", "v1d")
+    # Source typo and trailing whitespace are corrected.
+    assert _normalize_visfatlas_xml_name("lh_IOS_haracters") == (
+        "lh",
+        "IOS-characters",
+    )
+    assert _normalize_visfatlas_xml_name("rh_pFus_faces ") == ("rh", "pFus-faces")
+
+
+# --- Surface relabel logic (drives the real surface output builder) ---------
+
+
+def _fake_vertex_array():
+    """One vertex per region (values 1-17) plus a medial-wall 0."""
+    return np.concatenate([[0], np.arange(1, 18)]).astype(float)
+
+
+def test_surface_output_all_regions():
+    atlas = _fake_vertex_array()
+    index_to_region = {i + 1: n for i, n in enumerate(VISFATLAS_REGIONS)}
+    out, labels = _build_visfatlas_surface_output(
+        atlas, index_to_region, requested=None, aggregate=False
+    )
+    assert len(labels) == 17
+    assert set(labels["Aggregate Label"]) == set(VISFATLAS_REGIONS)
+    # Vertex 0 (medial wall) stays unassigned.
+    assert out[0] == 0
+    # Each region got a unique non-zero parcel index.
+    assert sorted(labels["Parcel Index"]) == list(range(1, 18))
+
+
+def test_surface_output_aggregate():
+    atlas = _fake_vertex_array()
+    index_to_region = {i + 1: n for i, n in enumerate(VISFATLAS_REGIONS)}
+    out, labels = _build_visfatlas_surface_output(
+        atlas, index_to_region, requested=None, aggregate=True
+    )
+    assert len(labels) == 6
+    assert set(labels["Aggregate Label"]) == set(VISFATLAS_CATEGORIES)
+    # All vertices that had a face region collapse to one parcel index.
+    face_idx = labels.loc[
+        labels["Aggregate Label"] == "faces", "Parcel Index"
+    ].iloc[0]
+    n_face_regions = len(VISFATLAS_CATEGORIES["faces"])
+    assert np.sum(out == face_idx) == n_face_regions
+
+
+def test_surface_output_region_filter():
+    atlas = _fake_vertex_array()
+    index_to_region = {i + 1: n for i, n in enumerate(VISFATLAS_REGIONS)}
+    out, labels = _build_visfatlas_surface_output(
+        atlas, index_to_region, requested=["mFus-faces"], aggregate=False
+    )
+    assert list(labels["Aggregate Label"]) == ["mFus-faces"]
+    assert np.count_nonzero(out) == 1
+
+
+# --- Volume tests (packaged NIfTI, no network) ------------------------------
+
+
+def test_volume_load_all_regions():
+    atlas, labels = load_visfatlas_atlas(atlas_format="volume")
+    # The volume is asymmetric: 17 lh + 16 rh = 33 parcels.
+    assert len(labels) == 33
+    assert {"Parcel Index", "Aggregate Label", "Area Name", "Hemisphere"} <= set(
+        labels.columns
+    )
+    assert set(labels["Hemisphere"]) == {"lh", "rh"}
+    # Parcel indices are unique and cover the nonzero voxel values.
+    assert labels["Parcel Index"].is_unique
+    # mFus-faces exists in both hemispheres.
+    assert (labels["Area Name"] == "mFus-faces").sum() == 2
+    # TOS-places is right-hemisphere only.
+    tos = labels[labels["Area Name"] == "TOS-places"]
+    assert len(tos) == 1
+    assert tos["Hemisphere"].iloc[0] == "rh"
+    # Character regions are left-hemisphere only.
+    for char in ["pOTS-characters", "IOS-characters"]:
+        sub = labels[labels["Area Name"] == char]
+        assert list(sub["Hemisphere"]) == ["lh"]
+
+
+def test_volume_load_aggregate():
+    atlas, labels = load_visfatlas_atlas(atlas_format="volume", aggregate=True)
+    # Aggregated by (category, hemisphere); indices stay unique.
+    assert labels["Parcel Index"].is_unique
+    assert set(labels["Aggregate Label"]) <= set(VISFATLAS_CATEGORIES)
+    # Fewer parcels than the un-aggregated 33.
+    assert len(labels) < 33
+    # Each category present is tagged with a hemisphere.
+    assert set(labels["Hemisphere"]) == {"lh", "rh"}
+
+
+def test_volume_load_region_filter():
+    atlas, labels = load_visfatlas_atlas(
+        atlas_format="volume", regions=["faces"]
+    )
+    # 3 face regions, present in both hemispheres -> 6 parcels.
+    assert len(labels) == 6
+    assert set(labels["Area Name"]) == set(VISFATLAS_CATEGORIES["faces"])
+
+
+def test_volume_tos_places_filter():
+    """The volume-only TOS-places region is selectable by name."""
+    atlas, labels = load_visfatlas_atlas(
+        atlas_format="volume", regions=["TOS-places"]
+    )
+    assert list(labels["Area Name"]) == ["TOS-places"]
+    assert list(labels["Hemisphere"]) == ["rh"]
+
+
+def test_invalid_format_raises():
+    with pytest.raises(ValueError):
+        load_visfatlas_atlas(atlas_format="bogus")
+
+
+# --- Surface integration (requires neuromaps + fsaverage data) --------------
+
+
+def test_surface_load_smoke():
+    pytest.importorskip("neuromaps", reason="neuromaps not installed")
+    atlas, labels = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k"
+    )
+    assert isinstance(labels, pd.DataFrame)
+    assert len(labels) == 17
+    assert set(labels["Aggregate Label"]) == set(VISFATLAS_REGIONS)
+    assert atlas.shape[0] > 0
+
+
+def test_load_atlas_set_includes_visfatlas():
+    """visfatlas is selectable through the combine machinery."""
+    pytest.importorskip("neuromaps", reason="neuromaps not installed")
+    from tommy_utils.fmri.atlas import load_atlas_set
+
+    atlas, labels = load_atlas_set(["visfatlas"], target_density="10k")
+    assert isinstance(labels, pd.DataFrame)
+    # All 17 visfAtlas regions survive combination.
+    assert set(VISFATLAS_REGIONS) <= set(labels["Aggregate Label"])
