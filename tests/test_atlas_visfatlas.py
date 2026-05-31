@@ -360,3 +360,68 @@ def test_visfatlas_label_coverage():
     assert cov["B"] == pytest.approx(1.0)
     cov2 = _visfatlas_label_coverage({"X": np.array([1])}, {})
     assert cov2["X"] == 0.0
+
+
+def test_load_visfatlas_surface_probabilities_shape_and_range():
+    pytest.importorskip("neuromaps", reason="neuromaps not installed")
+    from tommy_utils.fmri.atlas import _load_visfatlas_surface_probabilities
+    probs, region_verts_native = _load_visfatlas_surface_probabilities(
+        target_density="10k", data_dir=None
+    )
+    assert probs.shape == (20484,)
+    nz = probs[probs > 0]
+    assert nz.size > 0
+    assert nz.max() <= 1.0 + 1e-6
+    assert nz.min() >= 0.0
+    assert "IOS-characters" in region_verts_native   # lh
+    assert "TOS-places" in region_verts_native        # rh
+
+
+def test_visfatlas_volume_prob_raises():
+    with pytest.raises(NotImplementedError):
+        load_visfatlas_atlas(atlas_format="volume", return_type="probabilities")
+    with pytest.raises(NotImplementedError):
+        load_visfatlas_atlas(atlas_format="volume", return_type="thresholded")
+
+
+def test_visfatlas_invalid_return_type_raises():
+    with pytest.raises(ValueError):
+        load_visfatlas_atlas(atlas_format="surface", return_type="bogus")
+
+
+def test_visfatlas_volume_default_still_labels():
+    atlas, labels = load_visfatlas_atlas(atlas_format="volume")
+    assert len(labels) == 33
+
+
+def test_visfatlas_surface_thresholded_default_equals_labels():
+    pytest.importorskip("neuromaps", reason="neuromaps not installed")
+    atlas_default, labels_default = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k")
+    atlas_labels, labels_labels = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k", return_type="labels")
+    assert np.array_equal(atlas_default, atlas_labels)
+    assert list(labels_default["Area Name"]) == list(labels_labels["Area Name"])
+
+
+def test_visfatlas_surface_probabilities_return():
+    pytest.importorskip("neuromaps", reason="neuromaps not installed")
+    atlas, labels = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k", return_type="probabilities")
+    assert atlas.shape == (20484,)
+    nz = atlas[atlas > 0]
+    assert nz.max() <= 1.0 + 1e-6
+    lab, _ = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k", return_type="labels")
+    assert np.all((atlas > 0) <= (lab > 0))
+
+
+def test_visfatlas_surface_thresholded_stricter():
+    pytest.importorskip("neuromaps", reason="neuromaps not installed")
+    lab02, _ = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k",
+        return_type="thresholded", prob_threshold=0.2)
+    lab05, _ = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k",
+        return_type="thresholded", prob_threshold=0.5)
+    assert np.count_nonzero(lab05) <= np.count_nonzero(lab02)

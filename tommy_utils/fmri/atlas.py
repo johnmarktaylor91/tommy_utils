@@ -854,6 +854,8 @@ def load_visfatlas_atlas(
     data_dir=None,
     regions=None,
     aggregate=False,
+    return_type=None,
+    prob_threshold=0.2,
 ):
     """Load the visfAtlas (Rosenke et al. 2021) functional visual atlas.
 
@@ -877,6 +879,13 @@ def load_visfatlas_atlas(
         aggregate (bool): If True, collapse the 17 regions into the 6
             functional categories (faces, bodies, characters, places, motion,
             retinotopic). Default False.
+        return_type (str, optional): Surface only. One of 'labels', 'probabilities',
+            'thresholded'. None resolves to the format default: surface->'thresholded',
+            volume->'labels'. 'labels' = integer region indices (categorical MPM);
+            'probabilities' = per-vertex probability (0-1) from the .label files;
+            'thresholded' = labels with vertices below prob_threshold set to 0.
+        prob_threshold (float): Probability floor for return_type='thresholded'
+            (default 0.2 = the atlas authors' published floor, N=19 subjects).
 
     Returns:
         tuple: (atlas, labels)
@@ -893,10 +902,22 @@ def load_visfatlas_atlas(
     )
 
     if atlas_format == "surface":
+        resolved_return = "thresholded" if return_type is None else return_type
+        if resolved_return not in ("labels", "probabilities", "thresholded"):
+            raise ValueError(
+                f"return_type must be 'labels', 'probabilities', or "
+                f"'thresholded' (got {return_type!r})."
+            )
         return _load_visfatlas_surface(
-            target_density, data_dir, requested, aggregate
+            target_density, data_dir, requested, aggregate,
+            resolved_return, prob_threshold,
         )
     elif atlas_format == "volume":
+        if return_type in ("probabilities", "thresholded"):
+            raise NotImplementedError(
+                "probabilistic/thresholded return_type is surface-only; the "
+                "bundled volume provides categorical MPM labels."
+            )
         return _load_visfatlas_volume(
             nifti_fn, data_dir, requested, aggregate
         )
@@ -1054,7 +1075,44 @@ def _visfatlas_label_coverage(annot_region_verts, label_region_verts):
     return cov
 
 
-def _load_visfatlas_surface(target_density, data_dir, requested, aggregate):
+def _load_visfatlas_surface_probabilities(target_density, data_dir):
+    """Build a (2*target,) per-vertex probability array from the .label files.
+
+    Each hemisphere's native (163842,) probability vector is resampled to
+    ``target_density`` with continuous (linear) interpolation, then concatenated
+    LH-then-RH. Regions are disjoint, so a single per-vertex value is unambiguous.
+
+    Args:
+        target_density (str): e.g. '10k'.
+        data_dir (str): Atlas base dir.
+
+    Returns:
+        tuple: (probs, region_verts_native)
+            - probs: np.ndarray (2*target,) float probabilities.
+            - region_verts_native: dict {region: native vertex-index array} (both hemis).
+    """
+    hemi_resampled = {}
+    region_verts_native = {}
+    for hemi, side in (("lh", "left"), ("rh", "right")):
+        native, region_verts = _load_visfatlas_label_probabilities(hemi, data_dir)
+        region_verts_native.update(region_verts)
+        # Place this hemi's native vector into a bilateral array, resample, take half.
+        bilateral = np.concatenate([
+            native if hemi == "lh" else np.zeros_like(native),
+            native if hemi == "rh" else np.zeros_like(native),
+        ])
+        _, data = numpy_to_surface(
+            bilateral, target_density=target_density, method="linear"
+        )
+        hemi_resampled[hemi] = data[side].darrays[0].data
+    probs = np.concatenate([hemi_resampled["lh"], hemi_resampled["rh"]]).astype(float)
+    return probs, region_verts_native
+
+
+def _load_visfatlas_surface(
+    target_density, data_dir, requested, aggregate,
+    return_type="labels", prob_threshold=0.2,
+):
     """Load visfAtlas surface data from FreeSurfer .annot files.
 
     Each hemisphere's .annot is labeled using its OWN name table (the two
@@ -1068,13 +1126,20 @@ def _load_visfatlas_surface(target_density, data_dir, requested, aggregate):
     hemis = {"left": ("l", "L"), "right": ("r", "R")}
     hemi_data = {}
     hemi_names = {}
+    annot_region_verts = {}
     for hemi, (prefix, code) in hemis.items():
         annot_file = os.path.join(
             data_dir, "visfAtlas", "FreeSurfer", f"{prefix}h.visfAtlas.annot"
         )
         # Name table from the native annot (resampling preserves label integers).
-        _, _, names = nib.freesurfer.read_annot(annot_file)
-        hemi_names[hemi] = [n.decode() if isinstance(n, bytes) else n for n in names]
+        labels_arr, _, names = nib.freesurfer.read_annot(annot_file)
+        names = [n.decode() if isinstance(n, bytes) else n for n in names]
+        hemi_names[hemi] = names
+
+        for i, nm in enumerate(names):
+            if i == 0 or nm in ("", "Unknown"):
+                continue
+            annot_region_verts[nm] = np.where(labels_arr == i)[0]
 
         gifti = annot_to_gifti(parcellation=(annot_file,))[0]
         if target_density is not None:
@@ -1088,9 +1153,31 @@ def _load_visfatlas_surface(target_density, data_dir, requested, aggregate):
         hemi_data["right"], hemi_names["right"],
     )
 
-    return _build_visfatlas_surface_output(
+    label_atlas, label_df = _build_visfatlas_surface_output(
         atlas_data, index_to_region, requested, aggregate
     )
+
+    if return_type == "labels":
+        return label_atlas, label_df
+
+    import warnings
+    probs, label_region_verts = _load_visfatlas_surface_probabilities(
+        target_density, data_dir
+    )
+    cov = _visfatlas_label_coverage(annot_region_verts, label_region_verts)
+    low = {r: round(j, 3) for r, j in cov.items() if j < 0.95}
+    if low:
+        warnings.warn(
+            f"visfAtlas .label vs .annot coverage below 0.95 for: {low}"
+        )
+
+    if return_type == "probabilities":
+        probs = np.where(label_atlas > 0, probs, 0.0)
+        return probs, label_df
+
+    thresholded = label_atlas.copy()
+    thresholded[probs < prob_threshold] = 0
+    return thresholded, label_df
 
 
 def _build_visfatlas_surface_output(
