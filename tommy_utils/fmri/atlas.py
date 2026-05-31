@@ -961,6 +961,32 @@ def _combine_hemi_annot_labels(lh_data, lh_names, rh_data, rh_names):
     return atlas_data, index_to_region
 
 
+# Token (as used in MPM_<hemi>_<token>.label filenames) -> category suffix.
+_VISFATLAS_TOKEN_CATEGORY = {
+    "mFus": "faces", "pFus": "faces", "IOG": "faces",
+    "OTS": "bodies", "ITG": "bodies", "MTG": "bodies", "LOS": "bodies",
+    "pOTS": "characters", "IOS": "characters",
+    "CoS": "places", "TOS": "places",
+}
+
+
+def _visfatlas_label_token_to_region(token):
+    """Map a .label filename token (e.g. 'CoS', 'hMT', 'v1d') to a region name.
+
+    Face/body/character/place tokens gain a '-<category>' suffix; hMT and the
+    retinotopic tokens (v1d..v3v) are their own region names.
+
+    Args:
+        token (str): The region token from MPM_<hemi>_<token>.label.
+
+    Returns:
+        str: Canonical region name (matches VISFATLAS_REGIONS).
+    """
+    if token in _VISFATLAS_TOKEN_CATEGORY:
+        return f"{token}-{_VISFATLAS_TOKEN_CATEGORY[token]}"
+    return token  # hMT, v1d..v3v
+
+
 def _load_visfatlas_surface(target_density, data_dir, requested, aggregate):
     """Load visfAtlas surface data from FreeSurfer .annot files.
 

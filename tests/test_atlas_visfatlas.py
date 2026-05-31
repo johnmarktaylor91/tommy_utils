@@ -292,3 +292,19 @@ def test_load_atlas_set_includes_visfatlas():
     assert isinstance(labels, pd.DataFrame)
     # All 18 visfAtlas regions survive combination.
     assert set(VISFATLAS_REGIONS) <= set(labels["Aggregate Label"])
+
+
+def test_visfatlas_label_token_to_region():
+    from tommy_utils.fmri.atlas import _visfatlas_label_token_to_region
+    assert _visfatlas_label_token_to_region("CoS") == "CoS-places"
+    assert _visfatlas_label_token_to_region("TOS") == "TOS-places"
+    assert _visfatlas_label_token_to_region("IOG") == "IOG-faces"
+    assert _visfatlas_label_token_to_region("OTS") == "OTS-bodies"
+    assert _visfatlas_label_token_to_region("IOS") == "IOS-characters"
+    assert _visfatlas_label_token_to_region("pOTS") == "pOTS-characters"
+    assert _visfatlas_label_token_to_region("hMT") == "hMT"
+    assert _visfatlas_label_token_to_region("v1d") == "v1d"
+    assert _visfatlas_label_token_to_region("v3v") == "v3v"
+    for tok in ["CoS","TOS","IOG","mFus","pFus","OTS","ITG","MTG","LOS",
+                "IOS","pOTS","hMT","v1d","v2d","v3d","v1v","v2v","v3v"]:
+        assert _visfatlas_label_token_to_region(tok) in VISFATLAS_REGIONS
