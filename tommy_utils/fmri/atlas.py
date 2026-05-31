@@ -935,8 +935,11 @@ def _combine_hemi_annot_labels(lh_data, lh_names, rh_data, rh_names):
     next_index = 1
 
     def _relabel(data, names):
+        nonlocal next_index
         out = np.zeros_like(np.asarray(data, dtype=float))
         for orig_int in np.unique(data):
+            if not np.isfinite(orig_int):
+                continue
             orig_int = int(orig_int)
             if orig_int <= 0:        # background / medial wall
                 continue
@@ -945,7 +948,6 @@ def _combine_hemi_annot_labels(lh_data, lh_names, rh_data, rh_names):
             region = _norm(names[orig_int])
             if region in ("", "Unknown"):
                 continue
-            nonlocal next_index
             if region not in region_to_index:
                 region_to_index[region] = next_index
                 index_to_region[next_index] = region

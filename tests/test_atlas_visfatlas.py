@@ -159,6 +159,32 @@ def test_combine_hemi_annot_labels_distinct_regions():
     assert atlas_data[0] == 0 and atlas_data[4] == 0
 
 
+def test_combine_hemi_annot_labels_handles_edge_values():
+    """NaN, out-of-range, and negative labels are treated as background."""
+    from tommy_utils.fmri.atlas import _combine_hemi_annot_labels
+
+    lh_names = ["Unknown", "mFus-faces"]
+    # vertices: background(0), valid(1), NaN, out-of-range(5), negative(-1)
+    lh_data = np.array([0, 1, np.nan, 5, -1], dtype=float)
+    rh_names = ["Unknown", "mFus-faces"]
+    rh_data = np.array([1], dtype=float)
+
+    atlas_data, index_to_region = _combine_hemi_annot_labels(
+        lh_data, lh_names, rh_data, rh_names
+    )
+
+    assert atlas_data.shape == (6,)                 # 5 lh + 1 rh
+    name_to_idx = {v: k for k, v in index_to_region.items()}
+    assert set(index_to_region.values()) == {"mFus-faces"}
+    assert atlas_data[1] == name_to_idx["mFus-faces"]   # valid lh vertex
+    assert atlas_data[5] == name_to_idx["mFus-faces"]   # valid rh vertex
+    # NaN, out-of-range, negative, and background all -> 0
+    assert atlas_data[0] == 0
+    assert atlas_data[2] == 0   # NaN
+    assert atlas_data[3] == 0   # out-of-range index 5
+    assert atlas_data[4] == 0   # negative
+
+
 # --- Volume tests (packaged NIfTI, no network) ------------------------------
 
 
