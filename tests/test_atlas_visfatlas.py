@@ -126,6 +126,39 @@ def test_surface_output_region_filter():
     assert np.count_nonzero(out) == 1
 
 
+def test_combine_hemi_annot_labels_distinct_regions():
+    """Per-hemi annot names map to a shared region->index space; hemi-unique
+    regions (lh characters, rh TOS) each get their own region label."""
+    from tommy_utils.fmri.atlas import _combine_hemi_annot_labels
+
+    # lh: idx0 background, 1 mFus-faces, 2 CoS-places, 3 IOS-characters
+    lh_names = ["Unknown", "mFus-faces", "CoS-places", "IOS-characters"]
+    lh_data = np.array([0, 1, 2, 3], dtype=float)        # 4 lh vertices
+    # rh: idx0 background, 1 mFus-faces, 2 CoS-places, 3 TOS-places
+    rh_names = ["Unknown", "mFus-faces", "CoS-places", "TOS-places"]
+    rh_data = np.array([0, 1, 2, 3], dtype=float)        # 4 rh vertices
+
+    atlas_data, index_to_region = _combine_hemi_annot_labels(
+        lh_data, lh_names, rh_data, rh_names
+    )
+
+    # concatenated length = lh + rh
+    assert atlas_data.shape == (8,)
+    # every nonzero vertex resolves to a region name
+    region_names = set(index_to_region.values())
+    assert region_names == {"mFus-faces", "CoS-places", "IOS-characters", "TOS-places"}
+    # shared regions collapse to ONE index across hemis
+    name_to_idx = {v: k for k, v in index_to_region.items()}
+    # lh mFus vertex (pos 1) and rh mFus vertex (pos 5) share the same new label
+    assert atlas_data[1] == atlas_data[5] == name_to_idx["mFus-faces"]
+    assert atlas_data[2] == atlas_data[6] == name_to_idx["CoS-places"]
+    # hemi-unique regions are present and distinct
+    assert atlas_data[3] == name_to_idx["IOS-characters"]   # lh-only
+    assert atlas_data[7] == name_to_idx["TOS-places"]       # rh-only
+    # background stays 0
+    assert atlas_data[0] == 0 and atlas_data[4] == 0
+
+
 # --- Volume tests (packaged NIfTI, no network) ------------------------------
 
 
