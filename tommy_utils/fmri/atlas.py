@@ -880,7 +880,7 @@ def load_visfatlas_atlas(
             functional categories (faces, bodies, characters, places, motion,
             retinotopic). Default False.
         return_type (str, optional): Surface only. One of 'labels', 'probabilities',
-            'thresholded'. None resolves to the format default: surface->'thresholded',
+            'thresholded'. None resolves to the format default: surface->'labels',
             volume->'labels'. 'labels' = integer region indices (categorical MPM);
             'probabilities' = per-vertex probability (0-1) from the .label files;
             'thresholded' = labels with vertices below prob_threshold set to 0.
@@ -902,7 +902,7 @@ def load_visfatlas_atlas(
     )
 
     if atlas_format == "surface":
-        resolved_return = "thresholded" if return_type is None else return_type
+        resolved_return = "labels" if return_type is None else return_type
         if resolved_return not in ("labels", "probabilities", "thresholded"):
             raise ValueError(
                 f"return_type must be 'labels', 'probabilities', or "
