@@ -1019,7 +1019,8 @@ def _load_visfatlas_label_probabilities(hemi, data_dir=None):
             arr = arr[None, :]
         vids = arr[:, 0].astype(int)
         vals = arr[:, 4].astype(float)
-        probs[vids] = vals
+        valid = (vals >= 0.0) & (vals <= 1.0)
+        probs[vids[valid]] = vals[valid]
         region_verts[region] = vids
     return probs, region_verts
 
