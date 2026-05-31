@@ -962,29 +962,38 @@ def _combine_hemi_annot_labels(lh_data, lh_names, rh_data, rh_names):
 
 
 def _load_visfatlas_surface(target_density, data_dir, requested, aggregate):
-    """Load visfAtlas surface data from FreeSurfer .annot files."""
+    """Load visfAtlas surface data from FreeSurfer .annot files.
+
+    Each hemisphere's .annot is labeled using its OWN name table (the two
+    hemispheres are not symmetric: lh has pOTS/IOS-characters and no TOS-places;
+    rh has TOS-places and no characters), then combined into a shared region space.
+    """
+    import nibabel as nib
     from neuromaps.images import annot_to_gifti
     from neuromaps.transforms import fsaverage_to_fsaverage
 
-    hemis = {"left": "L", "right": "R"}
-    maps = {}
-    for hemi, code in hemis.items():
+    hemis = {"left": ("l", "L"), "right": ("r", "R")}
+    hemi_data = {}
+    hemi_names = {}
+    for hemi, (prefix, code) in hemis.items():
         annot_file = os.path.join(
-            data_dir, "visfAtlas", "FreeSurfer", f"{hemi[0]}h.visfAtlas.annot"
+            data_dir, "visfAtlas", "FreeSurfer", f"{prefix}h.visfAtlas.annot"
         )
-        gifti = annot_to_gifti(parcellation=(annot_file,))[0]
+        # Name table from the native annot (resampling preserves label integers).
+        _, _, names = nib.freesurfer.read_annot(annot_file)
+        hemi_names[hemi] = [n.decode() if isinstance(n, bytes) else n for n in names]
 
+        gifti = annot_to_gifti(parcellation=(annot_file,))[0]
         if target_density is not None:
             gifti = fsaverage_to_fsaverage(
                 gifti, target_density=target_density, hemi=code, method="nearest"
             )[0]
+        hemi_data[hemi] = gifti.darrays[0].data
 
-        maps[hemi] = gifti.darrays[0].data
-
-    atlas_data = np.concatenate([maps["left"], maps["right"]]).astype(float)
-
-    # In the .annot, label i (1-17) corresponds to VISFATLAS_REGIONS[i-1].
-    index_to_region = {i + 1: name for i, name in enumerate(VISFATLAS_REGIONS)}
+    atlas_data, index_to_region = _combine_hemi_annot_labels(
+        hemi_data["left"], hemi_names["left"],
+        hemi_data["right"], hemi_names["right"],
+    )
 
     return _build_visfatlas_surface_output(
         atlas_data, index_to_region, requested, aggregate

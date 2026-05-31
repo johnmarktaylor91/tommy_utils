@@ -258,6 +258,35 @@ def test_surface_load_smoke():
     assert atlas.shape[0] > 0
 
 
+def test_surface_load_hemi_asymmetry():
+    """Surface load recovers rh TOS-places and lh characters (real annot)."""
+    pytest.importorskip("neuromaps", reason="neuromaps not installed")
+    atlas, labels = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k", aggregate=False
+    )
+    assert atlas.shape == (20484,)
+    area_names = set(labels["Area Name"])
+    assert "TOS-places" in area_names          # rh-only, was dropped by the bug
+    assert "pOTS-characters" in area_names      # lh-only
+    assert "IOS-characters" in area_names       # lh-only
+    for _, row in labels.iterrows():
+        idx = row["Parcel Index"]
+        assert int((atlas == idx).sum()) > 0, f"empty region {row['Area Name']}"
+
+
+def test_surface_places_category_includes_tos():
+    """Aggregated places category covers both CoS and TOS on the surface."""
+    pytest.importorskip("neuromaps", reason="neuromaps not installed")
+    atlas, labels = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k", aggregate=True
+    )
+    places = labels[labels["Aggregate Label"] == "places"]
+    assert len(places) == 1
+    area = places.iloc[0]["Area Name"]
+    assert "CoS-places" in area
+    assert "TOS-places" in area
+
+
 def test_load_atlas_set_includes_visfatlas():
     """visfatlas is selectable through the combine machinery."""
     pytest.importorskip("neuromaps", reason="neuromaps not installed")
