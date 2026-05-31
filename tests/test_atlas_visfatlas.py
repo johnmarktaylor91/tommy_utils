@@ -324,6 +324,25 @@ def test_load_visfatlas_label_probabilities_lh():
     assert (probs[cos_idx] > 0).all()
 
 
+def test_load_visfatlas_label_probabilities_skips_corrupt(recwarn):
+    from tommy_utils.fmri.atlas import _load_visfatlas_label_probabilities
+    probs, region_verts = _load_visfatlas_label_probabilities("lh", data_dir=None)
+    # corrupt files (integer-code col5) are skipped -> those regions absent
+    assert "v1v" not in region_verts
+    assert "v2v" not in region_verts
+    assert "v3d" not in region_verts
+    # valid retinotopic regions remain
+    assert "v1d" in region_verts
+    assert "v2d" in region_verts
+    assert "v3v" in region_verts
+    # all written probs are valid probabilities
+    nz = probs[probs > 0]
+    assert nz.max() <= 1.0 + 1e-6
+    assert nz.min() >= 0.2 - 1e-6
+    # a warning was emitted naming a skipped file
+    assert any("non-probability" in str(w.message) for w in recwarn.list)
+
+
 def test_load_visfatlas_label_probabilities_rh_has_tos():
     from tommy_utils.fmri.atlas import _load_visfatlas_label_probabilities
     probs, region_verts = _load_visfatlas_label_probabilities("rh", data_dir=None)

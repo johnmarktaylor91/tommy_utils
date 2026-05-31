@@ -995,6 +995,9 @@ _FSAVERAGE_NATIVE_N = 163842  # vertices per hemisphere at fsaverage native dens
 def _load_visfatlas_label_probabilities(hemi, data_dir=None):
     """Read all MPM_<hemi>_*.label files into a native per-vertex prob vector.
 
+    Files whose column-5 values contain integers (ROI codes > 1.0) rather than
+    probabilities are corrupt and are skipped with a warning.
+
     Args:
         hemi (str): 'lh' or 'rh'.
         data_dir (str, optional): Atlas base dir (default: module DATA_DIR).
@@ -1004,6 +1007,8 @@ def _load_visfatlas_label_probabilities(hemi, data_dir=None):
             - probs: np.ndarray (163842,) float, per-vertex probability (0 elsewhere).
             - region_verts: dict {region_name: np.ndarray of native vertex indices}.
     """
+    import warnings
+
     if data_dir is None:
         data_dir = DATA_DIR
     fs_dir = os.path.join(data_dir, "visfAtlas", "FreeSurfer")
@@ -1019,8 +1024,13 @@ def _load_visfatlas_label_probabilities(hemi, data_dir=None):
             arr = arr[None, :]
         vids = arr[:, 0].astype(int)
         vals = arr[:, 4].astype(float)
-        valid = (vals >= 0.0) & (vals <= 1.0)
-        probs[vids[valid]] = vals[valid]
+        if vals.size and np.nanmax(vals) > 1.0 + 1e-6:
+            warnings.warn(
+                f"Skipping visfAtlas label file with non-probability values: "
+                f"{os.path.basename(fn)}"
+            )
+            continue
+        probs[vids] = vals
         region_verts[region] = vids
     return probs, region_verts
 
