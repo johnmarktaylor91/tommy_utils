@@ -24,16 +24,12 @@ from tommy_utils.fmri.atlas import (
 
 
 def test_region_definitions_consistent():
-    """Surface regions are 17; every one belongs to a category.
-
-    The category map is a superset because it also covers volume-only
-    regions (e.g. TOS-places) absent from the surface .annot.
-    """
-    assert len(VISFATLAS_REGIONS) == 17
+    """Surface regions are 18; every one belongs to a category, and the
+    category map and region list now cover exactly the same region set."""
+    assert len(VISFATLAS_REGIONS) == 18
     members = {r for ms in VISFATLAS_CATEGORIES.values() for r in ms}
-    assert set(VISFATLAS_REGIONS) <= members
-    # TOS-places is the one extra, volume-only region.
-    assert members - set(VISFATLAS_REGIONS) == {"TOS-places"}
+    assert set(VISFATLAS_REGIONS) == members
+    assert "TOS-places" in VISFATLAS_REGIONS
 
 
 def test_resolve_regions_passthrough():
@@ -82,8 +78,8 @@ def test_normalize_xml_name():
 
 
 def _fake_vertex_array():
-    """One vertex per region (values 1-17) plus a medial-wall 0."""
-    return np.concatenate([[0], np.arange(1, 18)]).astype(float)
+    """One vertex per region (values 1-18) plus a medial-wall 0."""
+    return np.concatenate([[0], np.arange(1, 19)]).astype(float)
 
 
 def test_surface_output_all_regions():
@@ -92,12 +88,12 @@ def test_surface_output_all_regions():
     out, labels = _build_visfatlas_surface_output(
         atlas, index_to_region, requested=None, aggregate=False
     )
-    assert len(labels) == 17
+    assert len(labels) == 18
     assert set(labels["Aggregate Label"]) == set(VISFATLAS_REGIONS)
     # Vertex 0 (medial wall) stays unassigned.
     assert out[0] == 0
     # Each region got a unique non-zero parcel index.
-    assert sorted(labels["Parcel Index"]) == list(range(1, 18))
+    assert sorted(labels["Parcel Index"]) == list(range(1, 19))
 
 
 def test_surface_output_aggregate():
@@ -253,7 +249,7 @@ def test_surface_load_smoke():
         atlas_format="surface", target_density="10k"
     )
     assert isinstance(labels, pd.DataFrame)
-    assert len(labels) == 17
+    assert len(labels) == 18
     assert set(labels["Aggregate Label"]) == set(VISFATLAS_REGIONS)
     assert atlas.shape[0] > 0
 
@@ -294,5 +290,5 @@ def test_load_atlas_set_includes_visfatlas():
 
     atlas, labels = load_atlas_set(["visfatlas"], target_density="10k")
     assert isinstance(labels, pd.DataFrame)
-    # All 17 visfAtlas regions survive combination.
+    # All 18 visfAtlas regions survive combination.
     assert set(VISFATLAS_REGIONS) <= set(labels["Aggregate Label"])

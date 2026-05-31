@@ -35,13 +35,12 @@ ATLAS_REGIONS = {
 
 
 # visfAtlas (Rosenke et al. 2021) functional region definitions.
-# These 17 region names are the canonical, hemisphere-agnostic labels used by
-# the FreeSurfer .annot files (annot labels 1-17 in this order).
-# NOTE: The MNI152 volume is NOT a symmetric 17+17 split (it has 33 parcels:
-# 17 lh + 16 rh). Its region set per hemisphere is read directly from the
-# bundled FSL .xml (see _load_visfatlas_volume): the left hemisphere carries
-# the two character regions (pOTS/IOS-characters) which the right lacks, while
-# the right hemisphere adds a volume-only region, TOS-places.
+# NOTE: The visfAtlas hemispheres are NOT symmetric. The left hemisphere carries
+# the two character regions (pOTS/IOS-characters) which the right lacks, while the
+# right hemisphere adds TOS-places, which the left lacks. This holds for BOTH the
+# FreeSurfer surface .annot files and the MNI152 volume (33 parcels = 17 lh + 16 rh).
+# Each hemisphere's region set is read directly from its own source (surface: the
+# per-hemi .annot name table; volume: the bundled FSL .xml).
 VISFATLAS_REGIONS = [
     "mFus-faces",
     "pFus-faces",
@@ -53,6 +52,7 @@ VISFATLAS_REGIONS = [
     "pOTS-characters",
     "IOS-characters",
     "CoS-places",
+    "TOS-places",
     "hMT",
     "v1d",
     "v2d",
@@ -63,8 +63,8 @@ VISFATLAS_REGIONS = [
 ]
 
 # Mapping from fine-grained visfAtlas regions to functional categories.
-# 'TOS-places' appears only in the right hemisphere of the MNI152 volume
-# (it has no surface .annot counterpart); it is grouped under 'places'.
+# 'TOS-places' is right-hemisphere-only (present on both the rh surface .annot and
+# the rh MNI152 volume); 'pOTS/IOS-characters' are left-hemisphere-only.
 VISFATLAS_CATEGORIES = {
     "faces": ["mFus-faces", "pFus-faces", "IOG-faces"],
     "bodies": ["OTS-bodies", "ITG-bodies", "MTG-bodies", "LOS-bodies"],
