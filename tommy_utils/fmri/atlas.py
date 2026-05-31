@@ -35,13 +35,12 @@ ATLAS_REGIONS = {
 
 
 # visfAtlas (Rosenke et al. 2021) functional region definitions.
-# These 17 region names are the canonical, hemisphere-agnostic labels used by
-# the FreeSurfer .annot files (annot labels 1-17 in this order).
-# NOTE: The MNI152 volume is NOT a symmetric 17+17 split (it has 33 parcels:
-# 17 lh + 16 rh). Its region set per hemisphere is read directly from the
-# bundled FSL .xml (see _load_visfatlas_volume): the left hemisphere carries
-# the two character regions (pOTS/IOS-characters) which the right lacks, while
-# the right hemisphere adds a volume-only region, TOS-places.
+# NOTE: The visfAtlas hemispheres are NOT symmetric. The left hemisphere carries
+# the two character regions (pOTS/IOS-characters) which the right lacks, while the
+# right hemisphere adds TOS-places, which the left lacks. This holds for BOTH the
+# FreeSurfer surface .annot files and the MNI152 volume (33 parcels = 17 lh + 16 rh).
+# Each hemisphere's region set is read directly from its own source (surface: the
+# per-hemi .annot name table; volume: the bundled FSL .xml).
 VISFATLAS_REGIONS = [
     "mFus-faces",
     "pFus-faces",
@@ -53,6 +52,7 @@ VISFATLAS_REGIONS = [
     "pOTS-characters",
     "IOS-characters",
     "CoS-places",
+    "TOS-places",
     "hMT",
     "v1d",
     "v2d",
@@ -63,8 +63,8 @@ VISFATLAS_REGIONS = [
 ]
 
 # Mapping from fine-grained visfAtlas regions to functional categories.
-# 'TOS-places' appears only in the right hemisphere of the MNI152 volume
-# (it has no surface .annot counterpart); it is grouped under 'places'.
+# 'TOS-places' is right-hemisphere-only (present on both the rh surface .annot and
+# the rh MNI152 volume); 'pOTS/IOS-characters' are left-hemisphere-only.
 VISFATLAS_CATEGORIES = {
     "faces": ["mFus-faces", "pFus-faces", "IOG-faces"],
     "bodies": ["OTS-bodies", "ITG-bodies", "MTG-bodies", "LOS-bodies"],
@@ -904,30 +904,96 @@ def load_visfatlas_atlas(
         raise ValueError("atlas_format must be either 'surface' or 'volume'")
 
 
+def _combine_hemi_annot_labels(lh_data, lh_names, rh_data, rh_names):
+    """Relabel two hemispheres' annot vertex arrays into a shared region space.
+
+    Each hemisphere's .annot carries its OWN ordered name table; the integer in
+    the vertex array indexes into that hemi's names. The two visfAtlas hemispheres
+    are NOT symmetric (lh has pOTS/IOS-characters and no TOS; rh has TOS-places and
+    no characters), so a single fixed name list cannot be reused across hemis.
+
+    This function maps each hemi's labels through its own name table, assigning a
+    shared integer to each unique region name (so a region present in both hemis
+    collapses to one index) while giving hemi-unique regions their own index.
+
+    Args:
+        lh_data (np.ndarray): Left-hemi vertex label integers (indexes lh_names).
+        lh_names (list of str): Left-hemi annot name table (index 0 = background).
+        rh_data (np.ndarray): Right-hemi vertex label integers (indexes rh_names).
+        rh_names (list of str): Right-hemi annot name table (index 0 = background).
+
+    Returns:
+        tuple: (atlas_data, index_to_region)
+            - atlas_data: concatenated [lh, rh] vertex array with shared integer labels.
+            - index_to_region: dict mapping shared integer label -> region name.
+    """
+    def _norm(name):
+        return name.decode() if isinstance(name, bytes) else name
+
+    region_to_index = {}
+    index_to_region = {}
+    next_index = 1
+
+    def _relabel(data, names):
+        nonlocal next_index
+        out = np.zeros_like(np.asarray(data, dtype=float))
+        for orig_int in np.unique(data):
+            if not np.isfinite(orig_int):
+                continue
+            orig_int = int(orig_int)
+            if orig_int <= 0:        # background / medial wall
+                continue
+            if orig_int >= len(names):
+                continue             # label without a name entry: leave as background
+            region = _norm(names[orig_int])
+            if region in ("", "Unknown"):
+                continue
+            if region not in region_to_index:
+                region_to_index[region] = next_index
+                index_to_region[next_index] = region
+                next_index += 1
+            out[data == orig_int] = region_to_index[region]
+        return out
+
+    lh_out = _relabel(lh_data, lh_names)
+    rh_out = _relabel(rh_data, rh_names)
+    atlas_data = np.concatenate([lh_out, rh_out]).astype(float)
+    return atlas_data, index_to_region
+
+
 def _load_visfatlas_surface(target_density, data_dir, requested, aggregate):
-    """Load visfAtlas surface data from FreeSurfer .annot files."""
+    """Load visfAtlas surface data from FreeSurfer .annot files.
+
+    Each hemisphere's .annot is labeled using its OWN name table (the two
+    hemispheres are not symmetric: lh has pOTS/IOS-characters and no TOS-places;
+    rh has TOS-places and no characters), then combined into a shared region space.
+    """
+    import nibabel as nib
     from neuromaps.images import annot_to_gifti
     from neuromaps.transforms import fsaverage_to_fsaverage
 
-    hemis = {"left": "L", "right": "R"}
-    maps = {}
-    for hemi, code in hemis.items():
+    hemis = {"left": ("l", "L"), "right": ("r", "R")}
+    hemi_data = {}
+    hemi_names = {}
+    for hemi, (prefix, code) in hemis.items():
         annot_file = os.path.join(
-            data_dir, "visfAtlas", "FreeSurfer", f"{hemi[0]}h.visfAtlas.annot"
+            data_dir, "visfAtlas", "FreeSurfer", f"{prefix}h.visfAtlas.annot"
         )
-        gifti = annot_to_gifti(parcellation=(annot_file,))[0]
+        # Name table from the native annot (resampling preserves label integers).
+        _, _, names = nib.freesurfer.read_annot(annot_file)
+        hemi_names[hemi] = [n.decode() if isinstance(n, bytes) else n for n in names]
 
+        gifti = annot_to_gifti(parcellation=(annot_file,))[0]
         if target_density is not None:
             gifti = fsaverage_to_fsaverage(
                 gifti, target_density=target_density, hemi=code, method="nearest"
             )[0]
+        hemi_data[hemi] = gifti.darrays[0].data
 
-        maps[hemi] = gifti.darrays[0].data
-
-    atlas_data = np.concatenate([maps["left"], maps["right"]]).astype(float)
-
-    # In the .annot, label i (1-17) corresponds to VISFATLAS_REGIONS[i-1].
-    index_to_region = {i + 1: name for i, name in enumerate(VISFATLAS_REGIONS)}
+    atlas_data, index_to_region = _combine_hemi_annot_labels(
+        hemi_data["left"], hemi_names["left"],
+        hemi_data["right"], hemi_names["right"],
+    )
 
     return _build_visfatlas_surface_output(
         atlas_data, index_to_region, requested, aggregate
