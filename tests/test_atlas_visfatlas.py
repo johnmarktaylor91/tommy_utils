@@ -308,3 +308,36 @@ def test_visfatlas_label_token_to_region():
     for tok in ["CoS","TOS","IOG","mFus","pFus","OTS","ITG","MTG","LOS",
                 "IOS","pOTS","hMT","v1d","v2d","v3d","v1v","v2v","v3v"]:
         assert _visfatlas_label_token_to_region(tok) in VISFATLAS_REGIONS
+
+
+def test_load_visfatlas_label_probabilities_lh():
+    from tommy_utils.fmri.atlas import _load_visfatlas_label_probabilities
+    probs, region_verts = _load_visfatlas_label_probabilities("lh", data_dir=None)
+    assert probs.shape == (163842,)
+    assert "IOS-characters" in region_verts
+    assert "pOTS-characters" in region_verts
+    assert "TOS-places" not in region_verts
+    nz = probs[probs > 0]
+    assert nz.min() >= 0.2 - 1e-6
+    assert nz.max() <= 1.0 + 1e-6
+    cos_idx = region_verts["CoS-places"]
+    assert (probs[cos_idx] > 0).all()
+
+
+def test_load_visfatlas_label_probabilities_rh_has_tos():
+    from tommy_utils.fmri.atlas import _load_visfatlas_label_probabilities
+    probs, region_verts = _load_visfatlas_label_probabilities("rh", data_dir=None)
+    assert probs.shape == (163842,)
+    assert "TOS-places" in region_verts
+    assert "IOS-characters" not in region_verts
+
+
+def test_visfatlas_label_coverage():
+    from tommy_utils.fmri.atlas import _visfatlas_label_coverage
+    annot = {"A": np.array([1, 2, 3]), "B": np.array([10, 11])}
+    label = {"A": np.array([2, 3, 4]), "B": np.array([10, 11])}
+    cov = _visfatlas_label_coverage(annot, label)
+    assert cov["A"] == pytest.approx(0.5)
+    assert cov["B"] == pytest.approx(1.0)
+    cov2 = _visfatlas_label_coverage({"X": np.array([1])}, {})
+    assert cov2["X"] == 0.0

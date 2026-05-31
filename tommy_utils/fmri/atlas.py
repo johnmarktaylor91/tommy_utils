@@ -987,6 +987,62 @@ def _visfatlas_label_token_to_region(token):
     return token  # hMT, v1d..v3v
 
 
+import glob as _glob
+
+_FSAVERAGE_NATIVE_N = 163842  # vertices per hemisphere at fsaverage native density
+
+
+def _load_visfatlas_label_probabilities(hemi, data_dir=None):
+    """Read all MPM_<hemi>_*.label files into a native per-vertex prob vector.
+
+    Args:
+        hemi (str): 'lh' or 'rh'.
+        data_dir (str, optional): Atlas base dir (default: module DATA_DIR).
+
+    Returns:
+        tuple: (probs, region_verts)
+            - probs: np.ndarray (163842,) float, per-vertex probability (0 elsewhere).
+            - region_verts: dict {region_name: np.ndarray of native vertex indices}.
+    """
+    if data_dir is None:
+        data_dir = DATA_DIR
+    fs_dir = os.path.join(data_dir, "visfAtlas", "FreeSurfer")
+
+    probs = np.zeros(_FSAVERAGE_NATIVE_N, dtype=float)
+    region_verts = {}
+    pattern = os.path.join(fs_dir, f"MPM_{hemi}_*.label")
+    for fn in sorted(_glob.glob(pattern)):
+        token = os.path.basename(fn)[len(f"MPM_{hemi}_"):-len(".label")]
+        region = _visfatlas_label_token_to_region(token)
+        arr = np.loadtxt(fn, skiprows=2)
+        if arr.ndim == 1:
+            arr = arr[None, :]
+        vids = arr[:, 0].astype(int)
+        vals = arr[:, 4].astype(float)
+        probs[vids] = vals
+        region_verts[region] = vids
+    return probs, region_verts
+
+
+def _visfatlas_label_coverage(annot_region_verts, label_region_verts):
+    """Per-region Jaccard overlap between annot- and label-derived vertex sets.
+
+    Args:
+        annot_region_verts (dict): {region: vertex-index array} from the .annot.
+        label_region_verts (dict): {region: vertex-index array} from the .label files.
+
+    Returns:
+        dict: {region: jaccard in [0,1]} over the union of region names.
+    """
+    cov = {}
+    for region in set(annot_region_verts) | set(label_region_verts):
+        a = set(np.asarray(annot_region_verts.get(region, [])).tolist())
+        b = set(np.asarray(label_region_verts.get(region, [])).tolist())
+        union = a | b
+        cov[region] = (len(a & b) / len(union)) if union else 0.0
+    return cov
+
+
 def _load_visfatlas_surface(target_density, data_dir, requested, aggregate):
     """Load visfAtlas surface data from FreeSurfer .annot files.
 
