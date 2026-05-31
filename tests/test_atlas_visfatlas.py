@@ -394,7 +394,7 @@ def test_visfatlas_volume_default_still_labels():
     assert len(labels) == 33
 
 
-def test_visfatlas_surface_thresholded_default_equals_labels():
+def test_visfatlas_surface_default_is_labels():
     pytest.importorskip("neuromaps", reason="neuromaps not installed")
     atlas_default, labels_default = load_visfatlas_atlas(
         atlas_format="surface", target_density="10k")
@@ -425,3 +425,14 @@ def test_visfatlas_surface_thresholded_stricter():
         atlas_format="surface", target_density="10k",
         return_type="thresholded", prob_threshold=0.5)
     assert np.count_nonzero(lab05) <= np.count_nonzero(lab02)
+
+
+def test_visfatlas_surface_thresholded_subset_of_labels():
+    pytest.importorskip("neuromaps", reason="neuromaps not installed")
+    lab, _ = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k", return_type="labels")
+    thr, _ = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k",
+        return_type="thresholded", prob_threshold=0.2)
+    # thresholded only ever zeroes vertices -> nonzero set is a subset of labels'
+    assert np.all((thr > 0) <= (lab > 0))
