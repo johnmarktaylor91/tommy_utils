@@ -457,3 +457,46 @@ def test_visfatlas_surface_thresholded_keeps_all_prob_vertices():
         return_type="thresholded", prob_threshold=0.2)
     # every vertex with probability data survives the 0.2 floor (nearest => probs>=0.2)
     assert np.array_equal(probs > 0, thr > 0)
+
+
+def test_REGRESSION_surface_labels_golden():
+    """Pin the surface 'labels' output so the consolidation can't change it.
+    Captured against the pre-refactor loader."""
+    pytest.importorskip("neuromaps", reason="neuromaps not installed")
+    atlas, labels = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k", return_type="labels"
+    )
+    assert atlas.shape == (20484,)
+    counts = {int(k): int(v) for k, v in
+              zip(*np.unique(atlas, return_counts=True))}
+    assert len(labels) == 18
+    assert int((atlas > 0).sum()) == sum(c for k, c in counts.items() if k > 0)
+    assert sorted(labels["Area Name"]) == sorted([
+        "CoS-places", "IOG-faces", "IOS-characters", "ITG-bodies",
+        "LOS-bodies", "MTG-bodies", "OTS-bodies", "TOS-places",
+        "hMT", "mFus-faces", "pFus-faces", "pOTS-characters",
+        "v1d", "v1v", "v2d", "v2v", "v3d", "v3v",
+    ])
+    assert set(labels.columns) >= {"Parcel Index", "Aggregate Label", "Area Name"}
+
+
+def test_REGRESSION_surface_aggregate_golden():
+    pytest.importorskip("neuromaps", reason="neuromaps not installed")
+    atlas, labels = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k",
+        return_type="labels", aggregate=True
+    )
+    assert sorted(labels["Aggregate Label"]) == sorted([
+        "faces", "bodies", "characters", "places", "motion", "retinotopic"
+    ])
+
+
+def test_REGRESSION_volume_golden():
+    atlas, labels = load_visfatlas_atlas(atlas_format="volume")
+    assert len(labels) == 33
+    assert set(labels["Hemisphere"]) == {"lh", "rh"}
+    assert (labels["Area Name"] == "mFus-faces").sum() == 2
+    tos = labels[labels["Area Name"] == "TOS-places"]
+    assert len(tos) == 1 and tos["Hemisphere"].iloc[0] == "rh"
+    for char in ["pOTS-characters", "IOS-characters"]:
+        assert list(labels[labels["Area Name"] == char]["Hemisphere"]) == ["lh"]
