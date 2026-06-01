@@ -5,6 +5,7 @@ This module provides functions for loading, combining, and manipulating brain at
 It supports various atlas formats and handles region overlaps and priorities.
 """
 
+import glob as _glob
 import os
 import xml.etree.ElementTree as ET
 
@@ -1007,8 +1008,6 @@ def _visfatlas_label_token_to_region(token):
         return f"{token}-{_VISFATLAS_TOKEN_CATEGORY[token]}"
     return token  # hMT, v1d..v3v
 
-
-import glob as _glob
 
 _FSAVERAGE_NATIVE_N = 163842  # vertices per hemisphere at fsaverage native density
 
