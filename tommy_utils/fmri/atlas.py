@@ -771,49 +771,6 @@ def load_glasser_atlas(
         raise ValueError("atlas_format must be either 'surface' or 'volume'")
 
 
-def _resolve_visfatlas_regions(regions):
-    """Expand a user `regions` list into fine-grained visfAtlas region names.
-
-    Accepts either fine region names (e.g. 'mFus-faces') or category names
-    (e.g. 'faces'). Category names are expanded to their member regions.
-
-    Args:
-        regions (list of str): Requested regions and/or categories.
-
-    Returns:
-        list of str: Fine-grained region names, de-duplicated, order preserved.
-
-    Raises:
-        ValueError: If a name matches neither a region nor a category.
-    """
-    # All valid fine region names, including volume-only ones (e.g. TOS-places)
-    # that live in the category map but not in the surface region list.
-    valid_regions = {r for members in VISFATLAS_CATEGORIES.values() for r in members}
-    resolved = []
-    for name in regions:
-        if name in VISFATLAS_CATEGORIES:
-            resolved.extend(VISFATLAS_CATEGORIES[name])
-        elif name in valid_regions:
-            resolved.append(name)
-        else:
-            raise ValueError(
-                f"Unknown visfAtlas region or category: {name!r}. "
-                f"Choose regions from {sorted(valid_regions)} or categories "
-                f"from {list(VISFATLAS_CATEGORIES)}."
-            )
-    # De-duplicate while preserving order
-    seen = set()
-    return [r for r in resolved if not (r in seen or seen.add(r))]
-
-
-def _region_to_category(region):
-    """Return the functional category for a fine-grained visfAtlas region."""
-    for category, members in VISFATLAS_CATEGORIES.items():
-        if region in members:
-            return category
-    return region
-
-
 def load_visfatlas_atlas(
     atlas_format="surface",
     target_density="10k",
@@ -826,47 +783,56 @@ def load_visfatlas_atlas(
 ):
     """Load the visfAtlas (Rosenke et al. 2021) functional visual atlas.
 
-    The visfAtlas defines 17 functionally-defined regions in visual cortex
-    (face-, body-, character-, and place-selective regions, area hMT, and
-    retinotopic regions v1-v3). Surface format is read from fsaverage
-    FreeSurfer .annot files; volume format is read from the MNI152 NIfTI.
-
-    The atlas distribution can be downloaded from:
-        http://download.brainvoyager.com/data/visfAtlas.zip
+    18 functionally-defined visual regions (face/body/character/place-selective
+    regions, area hMT, retinotopic v1-v3). Surface labels come from fsaverage
+    FreeSurfer .annot; per-vertex probabilities from the per-region .label files
+    (nearest-resampled, preserving the authors' published probabilities). Volume
+    comes from the MNI152 NIfTI. Region/category metadata is derived from the
+    bundled FSL .xml.
 
     Args:
         atlas_format (str): 'surface' or 'volume'.
         target_density (str): Surface density (e.g. '10k', '41k'). Surface only.
         nifti_fn (str, optional): Reference NIfTI for resampling the volume.
-            Volume only.
-        data_dir (str, optional): Directory containing atlas files
-            (default: module data directory).
+        data_dir (str, optional): Atlas base dir (default: module DATA_DIR).
         regions (list, optional): Fine region names (e.g. 'mFus-faces') and/or
-            category names (e.g. 'faces') to include. If None, includes all.
-        aggregate (bool): If True, collapse the 17 regions into the 6
-            functional categories (faces, bodies, characters, places, motion,
-            retinotopic). Default False.
-        return_type (str, optional): Surface only. One of 'labels', 'probabilities',
-            'thresholded'. None resolves to the format default: surface->'labels',
-            volume->'labels'. 'labels' = integer region indices (categorical MPM);
-            'probabilities' = per-vertex probability (0-1) from the .label files;
-            'thresholded' = labels with vertices below prob_threshold set to 0.
-        prob_threshold (float): Probability floor for return_type='thresholded'
-            (default 0.2 = the atlas authors' published floor, N=19 subjects).
+            category names (e.g. 'faces'). If None, includes all.
+        aggregate (bool): Collapse regions into the 6 functional categories.
+        return_type (str, optional): Surface only. 'labels' (int region indices),
+            'probabilities' (per-vertex 0-1 from .label), or 'thresholded'
+            (labels with vertices below prob_threshold zeroed). None -> 'labels'.
+        prob_threshold (float): Floor for 'thresholded' (default 0.2 = authors'
+            published floor, N=19).
 
     Returns:
         tuple: (atlas, labels)
-            - atlas: vertex array (surface) or Nifti1Image (volume).
-            - labels: pandas.DataFrame with columns 'Parcel Index',
-              'Aggregate Label' (region or category), and 'Area Name'.
-              Volume additionally includes a 'Hemisphere' column ('lh'/'rh').
+            atlas: vertex array (surface) or Nifti1Image (volume).
+            labels: DataFrame[Parcel Index, Aggregate Label, Area Name]
+                (+ 'Hemisphere' for volume).
     """
     if data_dir is None:
         data_dir = DATA_DIR
 
-    requested = (
-        _resolve_visfatlas_regions(regions) if regions is not None else None
-    )
+    # Resolve regions: expand category names to members, validate, de-dupe.
+    requested = None
+    if regions is not None:
+        table = _visfatlas_region_table(data_dir)
+        valid_regions = set(table["region_to_category"])
+        categories = table["category_to_regions"]
+        resolved = []
+        for name in regions:
+            if name in categories:
+                resolved.extend(categories[name])
+            elif name in valid_regions:
+                resolved.append(name)
+            else:
+                raise ValueError(
+                    f"Unknown visfAtlas region or category: {name!r}. "
+                    f"Choose regions from {sorted(valid_regions)} or categories "
+                    f"from {list(categories)}."
+                )
+        seen = set()
+        requested = [r for r in resolved if not (r in seen or seen.add(r))]
 
     if atlas_format == "surface":
         resolved_return = "labels" if return_type is None else return_type
@@ -875,164 +841,27 @@ def load_visfatlas_atlas(
                 f"return_type must be 'labels', 'probabilities', or "
                 f"'thresholded' (got {return_type!r})."
             )
-        return _load_visfatlas_surface(
-            target_density, data_dir, requested, aggregate,
-            resolved_return, prob_threshold,
+        label_atlas, label_df, probs = _load_visfatlas_surface(
+            target_density, data_dir, requested, aggregate
         )
+        if resolved_return == "labels":
+            return label_atlas, label_df
+        if resolved_return == "probabilities":
+            return np.where(label_atlas > 0, probs, 0.0), label_df
+        thresholded = label_atlas.copy()
+        thresholded[probs < prob_threshold] = 0
+        return thresholded, label_df
+
     elif atlas_format == "volume":
         if return_type in ("probabilities", "thresholded"):
             raise NotImplementedError(
                 "probabilistic/thresholded return_type is surface-only; the "
                 "bundled volume provides categorical MPM labels."
             )
-        return _load_visfatlas_volume(
-            nifti_fn, data_dir, requested, aggregate
-        )
+        return _load_visfatlas_volume(nifti_fn, data_dir, requested, aggregate)
+
     else:
         raise ValueError("atlas_format must be either 'surface' or 'volume'")
-
-
-def _combine_hemi_annot_labels(lh_data, lh_names, rh_data, rh_names):
-    """Relabel two hemispheres' annot vertex arrays into a shared region space.
-
-    Each hemisphere's .annot carries its OWN ordered name table; the integer in
-    the vertex array indexes into that hemi's names. The two visfAtlas hemispheres
-    are NOT symmetric (lh has pOTS/IOS-characters and no TOS; rh has TOS-places and
-    no characters), so a single fixed name list cannot be reused across hemis.
-
-    This function maps each hemi's labels through its own name table, assigning a
-    shared integer to each unique region name (so a region present in both hemis
-    collapses to one index) while giving hemi-unique regions their own index.
-
-    Args:
-        lh_data (np.ndarray): Left-hemi vertex label integers (indexes lh_names).
-        lh_names (list of str): Left-hemi annot name table (index 0 = background).
-        rh_data (np.ndarray): Right-hemi vertex label integers (indexes rh_names).
-        rh_names (list of str): Right-hemi annot name table (index 0 = background).
-
-    Returns:
-        tuple: (atlas_data, index_to_region)
-            - atlas_data: concatenated [lh, rh] vertex array with shared integer labels.
-            - index_to_region: dict mapping shared integer label -> region name.
-    """
-    def _norm(name):
-        return name.decode() if isinstance(name, bytes) else name
-
-    region_to_index = {}
-    index_to_region = {}
-    next_index = 1
-
-    def _relabel(data, names):
-        nonlocal next_index
-        out = np.zeros_like(np.asarray(data, dtype=float))
-        for orig_int in np.unique(data):
-            if not np.isfinite(orig_int):
-                continue
-            orig_int = int(orig_int)
-            if orig_int <= 0:        # background / medial wall
-                continue
-            if orig_int >= len(names):
-                continue             # label without a name entry: leave as background
-            region = _norm(names[orig_int])
-            if region in ("", "Unknown"):
-                continue
-            if region not in region_to_index:
-                region_to_index[region] = next_index
-                index_to_region[next_index] = region
-                next_index += 1
-            out[data == orig_int] = region_to_index[region]
-        return out
-
-    lh_out = _relabel(lh_data, lh_names)
-    rh_out = _relabel(rh_data, rh_names)
-    atlas_data = np.concatenate([lh_out, rh_out]).astype(float)
-    return atlas_data, index_to_region
-
-
-def _visfatlas_label_token_to_region(token):
-    """Map a .label filename token (e.g. 'CoS', 'hMT', 'v1d') to a region name.
-
-    Face/body/character/place tokens gain a '-<category>' suffix; hMT and the
-    retinotopic tokens (v1d..v3v) are their own region names.
-
-    Args:
-        token (str): The region token from MPM_<hemi>_<token>.label.
-
-    Returns:
-        str: Canonical region name (matches VISFATLAS_REGIONS).
-    """
-    if token in _VISFATLAS_TOKEN_CATEGORY:
-        return f"{token}-{_VISFATLAS_TOKEN_CATEGORY[token]}"
-    return token  # hMT, v1d..v3v
-
-
-_FSAVERAGE_NATIVE_N = 163842  # vertices per hemisphere at fsaverage native density
-
-
-def _load_visfatlas_label_probabilities(hemi, data_dir=None):
-    """Read all MPM_<hemi>_*.label files into a native per-vertex prob vector.
-
-    Files whose column-5 values contain integers (ROI codes > 1.0) rather than
-    probabilities are corrupt and are skipped with a warning.
-
-    Note: Three retinotopic .label files (lh v1v, v2v, v3d) store integer ROI
-    codes instead of probabilities and are skipped (with a warning); those regions
-    therefore have no probability data and read 0 in probability/thresholded output.
-
-    Args:
-        hemi (str): 'lh' or 'rh'.
-        data_dir (str, optional): Atlas base dir (default: module DATA_DIR).
-
-    Returns:
-        tuple: (probs, region_verts)
-            - probs: np.ndarray (163842,) float, per-vertex probability (0 elsewhere).
-            - region_verts: dict {region_name: np.ndarray of native vertex indices}.
-    """
-    import warnings
-
-    if data_dir is None:
-        data_dir = DATA_DIR
-    fs_dir = os.path.join(data_dir, "visfAtlas", "FreeSurfer")
-
-    probs = np.zeros(_FSAVERAGE_NATIVE_N, dtype=float)
-    region_verts = {}
-    pattern = os.path.join(fs_dir, f"MPM_{hemi}_*.label")
-    for fn in sorted(_glob.glob(pattern)):
-        token = os.path.basename(fn)[len(f"MPM_{hemi}_"):-len(".label")]
-        region = _visfatlas_label_token_to_region(token)
-        arr = np.loadtxt(fn, skiprows=2)
-        if arr.ndim == 1:
-            arr = arr[None, :]
-        vids = arr[:, 0].astype(int)
-        vals = arr[:, 4].astype(float)
-        if vals.size and np.nanmax(vals) > 1.0 + 1e-6:
-            warnings.warn(
-                f"Skipping visfAtlas label file with non-probability values: "
-                f"{os.path.basename(fn)}"
-            )
-            continue
-        probs[vids] = vals
-        region_verts[region] = vids
-    return probs, region_verts
-
-
-def _visfatlas_label_coverage(annot_region_verts, label_region_verts):
-    """Per-region Jaccard overlap between annot- and label-derived vertex sets.
-
-    Args:
-        annot_region_verts (dict): {region: vertex-index array} from the .annot.
-        label_region_verts (dict): {region: vertex-index array} from the .label files.
-
-    Returns:
-        dict: {region: jaccard in [0,1]} over the union of region names.
-    """
-    cov = {}
-    for region in set(annot_region_verts) | set(label_region_verts):
-        a = set(np.asarray(annot_region_verts.get(region, [])).tolist())
-        b = set(np.asarray(label_region_verts.get(region, [])).tolist())
-        union = a | b
-        cov[region] = (len(a & b) / len(union)) if union else 0.0
-    return cov
 
 
 _VISFATLAS_BARE_CATEGORIES = ("motion", "retinotopic")  # region == bare token
@@ -1150,122 +979,85 @@ def _resample_metric_nearest(native_data, target_density, wb_hemi):
                 pass
 
 
-def _load_visfatlas_surface_probabilities(target_density, data_dir):
-    """Build a (2*target,) per-vertex probability array from the .label files.
+_FSAVERAGE_NATIVE_N = 163842  # vertices per hemisphere at fsaverage native density
 
-    Each hemisphere's native (163842,) probability vector is resampled to
-    ``target_density`` with nearest-neighbour resampling (preserves the discrete
-    per-vertex probability values; matches the .annot label path), then concatenated
-    LH-then-RH. Regions are disjoint, so a single per-vertex value is unambiguous.
 
-    Args:
-        target_density (str): e.g. '10k'.
-        data_dir (str): Atlas base dir.
+def _load_visfatlas_surface(target_density, data_dir, requested, aggregate):
+    """Load visfAtlas surface labels (.annot) and probabilities (.label).
+
+    Returns the integer label atlas + labels DataFrame AND a per-node
+    probability array (nearest-resampled from the per-region .label files),
+    so the caller can return labels / probabilities / thresholded without
+    additional passes. The two hemispheres are asymmetric (lh has
+    pOTS/IOS-characters and no TOS; rh has TOS-places and no characters); each
+    is relabeled via its OWN .annot name table into a shared region index space.
 
     Returns:
-        tuple: (probs, region_verts_native)
-            - probs: np.ndarray (2*target,) float probabilities.
-            - region_verts_native: dict {region: native vertex-index array} (both hemis).
+        tuple: (label_atlas, label_df, probs)
+            label_atlas: (2*target,) int region indices.
+            label_df: DataFrame[Parcel Index, Aggregate Label, Area Name].
+            probs: (2*target,) float probabilities (0 off-region), nearest-resampled.
     """
-    hemi_resampled = {}
-    region_verts_native = {}
-    for hemi, wb_hemi in (("lh", "L"), ("rh", "R")):
-        native, region_verts = _load_visfatlas_label_probabilities(hemi, data_dir)
-        region_verts_native.update(region_verts)
-        hemi_resampled[hemi] = _resample_metric_nearest(
-            native, target_density, wb_hemi
-        )
-    probs = np.concatenate([hemi_resampled["lh"], hemi_resampled["rh"]]).astype(float)
-    return probs, region_verts_native
-
-
-def _load_visfatlas_surface(
-    target_density, data_dir, requested, aggregate,
-    return_type="labels", prob_threshold=0.2,
-):
-    """Load visfAtlas surface data from FreeSurfer .annot files.
-
-    Each hemisphere's .annot is labeled using its OWN name table (the two
-    hemispheres are not symmetric: lh has pOTS/IOS-characters and no TOS-places;
-    rh has TOS-places and no characters), then combined into a shared region space.
-    """
-    import nibabel as nib
+    import warnings
     from neuromaps.images import annot_to_gifti
     from neuromaps.transforms import fsaverage_to_fsaverage
 
-    hemis = {"left": ("l", "L"), "right": ("r", "R")}
-    hemi_data = {}
+    region_to_category = _visfatlas_region_table(data_dir)["region_to_category"]
+    fs_dir = os.path.join(data_dir, "visfAtlas", "FreeSurfer")
+
+    # --- 1. annot -> per-hemi label arrays (nearest resample) + name tables ---
+    hemi_label = {}
     hemi_names = {}
-    annot_region_verts = {}
-    for hemi, (prefix, code) in hemis.items():
-        annot_file = os.path.join(
-            data_dir, "visfAtlas", "FreeSurfer", f"{prefix}h.visfAtlas.annot"
-        )
-        # Name table from the native annot (resampling preserves label integers).
-        labels_arr, _, names = nib.freesurfer.read_annot(annot_file)
-        names = [n.decode() if isinstance(n, bytes) else n for n in names]
-        hemi_names[hemi] = names
-
-        for i, nm in enumerate(names):
-            if i == 0 or nm in ("", "Unknown"):
-                continue
-            annot_region_verts[nm] = np.where(labels_arr == i)[0]
-
+    for hemi, (prefix, code) in {"left": ("l", "L"), "right": ("r", "R")}.items():
+        annot_file = os.path.join(fs_dir, f"{prefix}h.visfAtlas.annot")
+        _labels_arr, _ctab, names = nib.freesurfer.read_annot(annot_file)
+        hemi_names[hemi] = [
+            n.decode() if isinstance(n, bytes) else n for n in names
+        ]
         gifti = annot_to_gifti(parcellation=(annot_file,))[0]
         if target_density is not None:
             gifti = fsaverage_to_fsaverage(
                 gifti, target_density=target_density, hemi=code, method="nearest"
             )[0]
-        hemi_data[hemi] = gifti.darrays[0].data
+        hemi_label[hemi] = gifti.darrays[0].data
 
-    atlas_data, index_to_region = _combine_hemi_annot_labels(
-        hemi_data["left"], hemi_names["left"],
-        hemi_data["right"], hemi_names["right"],
-    )
+    # --- 2. relabel both hemis into a shared region->index space -------------
+    region_to_index = {}
+    index_to_region = {}
+    next_index = 1
 
-    label_atlas, label_df = _build_visfatlas_surface_output(
-        atlas_data, index_to_region, requested, aggregate
-    )
+    def _relabel(data, names):
+        nonlocal next_index
+        out = np.zeros_like(np.asarray(data, dtype=float))
+        for orig in np.unique(data):
+            if not np.isfinite(orig):
+                continue
+            orig = int(orig)
+            if orig <= 0 or orig >= len(names):
+                continue
+            region = names[orig]
+            if region in ("", "Unknown"):
+                continue
+            if region not in region_to_index:
+                region_to_index[region] = next_index
+                index_to_region[next_index] = region
+                next_index += 1
+            out[data == orig] = region_to_index[region]
+        return out
 
-    if return_type == "labels":
-        return label_atlas, label_df
+    combined = np.concatenate([
+        _relabel(hemi_label["left"], hemi_names["left"]),
+        _relabel(hemi_label["right"], hemi_names["right"]),
+    ]).astype(float)
 
-    import warnings
-    probs, label_region_verts = _load_visfatlas_surface_probabilities(
-        target_density, data_dir
-    )
-    cov = _visfatlas_label_coverage(annot_region_verts, label_region_verts)
-    low = {r: round(j, 3) for r, j in cov.items() if j < 0.95}
-    if low:
-        warnings.warn(
-            f"visfAtlas .label vs .annot coverage below 0.95 for: {low}"
-        )
-
-    if return_type == "probabilities":
-        probs = np.where(label_atlas > 0, probs, 0.0)
-        return probs, label_df
-
-    thresholded = label_atlas.copy()
-    thresholded[probs < prob_threshold] = 0
-    return thresholded, label_df
-
-
-def _build_visfatlas_surface_output(
-    atlas_data, index_to_region, requested, aggregate
-):
-    """Relabel a vertex array and build the matching labels DataFrame."""
-    new_atlas = np.zeros_like(atlas_data)
+    # --- 3. build the (optionally filtered/aggregated) label atlas + df ------
+    label_atlas = np.zeros_like(combined)
     new_labels = []
     next_label = 1
-
     for orig_idx, region in index_to_region.items():
         if requested is not None and region not in requested:
             continue
-
-        agg_label = _region_to_category(region) if aggregate else region
-
-        # When aggregating, multiple regions map to one category; reuse the
-        # parcel index already assigned to that category if present.
+        agg_label = region_to_category[region] if aggregate else region
         existing = next(
             (lbl for lbl in new_labels if lbl["Aggregate Label"] == agg_label),
             None,
@@ -1278,17 +1070,34 @@ def _build_visfatlas_surface_output(
         else:
             parcel_index = next_label
             next_label += 1
-            new_labels.append(
-                {
-                    "Parcel Index": parcel_index,
-                    "Aggregate Label": agg_label,
-                    "Area Name": region,
-                }
-            )
+            new_labels.append({
+                "Parcel Index": parcel_index,
+                "Aggregate Label": agg_label,
+                "Area Name": region,
+            })
+        label_atlas[combined == orig_idx] = parcel_index
+    label_df = pd.DataFrame(new_labels)
 
-        new_atlas[atlas_data == orig_idx] = parcel_index
+    # --- 4. .label probs -> native per-hemi vector -> nearest resample -------
+    probs_hemi = {}
+    for hemi, wb in (("lh", "L"), ("rh", "R")):
+        native = np.zeros(_FSAVERAGE_NATIVE_N, dtype=float)
+        for fn in sorted(_glob.glob(os.path.join(fs_dir, f"MPM_{hemi}_*.label"))):
+            arr = np.loadtxt(fn, skiprows=2)
+            if arr.ndim == 1:
+                arr = arr[None, :]
+            vals = arr[:, 4].astype(float)
+            if vals.size and np.nanmax(vals) > 1.0 + 1e-6:
+                warnings.warn(
+                    f"Skipping visfAtlas label file with non-probability "
+                    f"values: {os.path.basename(fn)}"
+                )
+                continue
+            native[arr[:, 0].astype(int)] = vals
+        probs_hemi[hemi] = _resample_metric_nearest(native, target_density, wb)
+    probs = np.concatenate([probs_hemi["lh"], probs_hemi["rh"]]).astype(float)
 
-    return new_atlas, pd.DataFrame(new_labels)
+    return label_atlas, label_df, probs
 
 
 def _load_visfatlas_volume(nifti_fn, data_dir, requested, aggregate):
