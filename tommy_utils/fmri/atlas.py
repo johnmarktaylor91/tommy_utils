@@ -1018,6 +1018,10 @@ def _load_visfatlas_label_probabilities(hemi, data_dir=None):
     Files whose column-5 values contain integers (ROI codes > 1.0) rather than
     probabilities are corrupt and are skipped with a warning.
 
+    Note: Three retinotopic .label files (lh v1v, v2v, v3d) store integer ROI
+    codes instead of probabilities and are skipped (with a warning); those regions
+    therefore have no probability data and read 0 in probability/thresholded output.
+
     Args:
         hemi (str): 'lh' or 'rh'.
         data_dir (str, optional): Atlas base dir (default: module DATA_DIR).
@@ -1074,11 +1078,73 @@ def _visfatlas_label_coverage(annot_region_verts, label_region_verts):
     return cov
 
 
+def _resample_metric_nearest(native_data, target_density, wb_hemi):
+    """Resample a per-vertex metric array using nearest-neighbour (BARYCENTRIC -largest).
+
+    Uses ``wb_command -metric-resample BARYCENTRIC -largest`` which picks the
+    single nearest source vertex for each target vertex, preserving the exact
+    set of input values without fabricating between-values via interpolation.
+    This matches the behaviour of the .annot label path (which uses nearest).
+
+    Args:
+        native_data (np.ndarray): (163842,) float array at fsaverage native density.
+        target_density (str): e.g. '10k'.
+        wb_hemi (str): 'L' or 'R' (workbench convention).
+
+    Returns:
+        np.ndarray: Resampled (target_n_vertices,) float array.
+    """
+    import subprocess
+    import tempfile
+    from neuromaps.transforms import get_atlas_dir as _nm_atlas_dir
+    from neuromaps.transforms import SURFFMT
+
+    src_den = "164k"
+    srcparams = dict(space="fsaverage", den=src_den, trg="", hemi=wb_hemi)
+    trgparams = dict(space="fsaverage", den=target_density, trg="", hemi=wb_hemi)
+    atlasdir = _nm_atlas_dir("fsaverage")
+    src_sphere = atlasdir / SURFFMT.format(**srcparams)
+    trg_sphere = atlasdir / SURFFMT.format(**trgparams)
+
+    surf = nib.gifti.GiftiImage()
+    surf.add_gifti_data_array(
+        nib.gifti.GiftiDataArray(
+            native_data.astype("float32"),
+            intent="NIFTI_INTENT_SHAPE",
+            datatype="NIFTI_TYPE_FLOAT32",
+        )
+    )
+
+    with tempfile.NamedTemporaryFile(suffix=".func.gii", delete=False) as f:
+        tmpinput = f.name
+    with tempfile.NamedTemporaryFile(suffix=".func.gii", delete=False) as f:
+        tmpoutput = f.name
+    try:
+        nib.save(surf, tmpinput)
+        cmd = (
+            f"wb_command -metric-resample {tmpinput} {src_sphere} {trg_sphere}"
+            f" BARYCENTRIC {tmpoutput} -largest"
+        )
+        result = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"wb_command -metric-resample failed: {result.stderr.strip()}"
+            )
+        return nib.load(tmpoutput).darrays[0].data.astype(float)
+    finally:
+        for p in (tmpinput, tmpoutput):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+
 def _load_visfatlas_surface_probabilities(target_density, data_dir):
     """Build a (2*target,) per-vertex probability array from the .label files.
 
     Each hemisphere's native (163842,) probability vector is resampled to
-    ``target_density`` with continuous (linear) interpolation, then concatenated
+    ``target_density`` with nearest-neighbour resampling (preserves the discrete
+    per-vertex probability values; matches the .annot label path), then concatenated
     LH-then-RH. Regions are disjoint, so a single per-vertex value is unambiguous.
 
     Args:
@@ -1092,18 +1158,12 @@ def _load_visfatlas_surface_probabilities(target_density, data_dir):
     """
     hemi_resampled = {}
     region_verts_native = {}
-    for hemi, side in (("lh", "left"), ("rh", "right")):
+    for hemi, wb_hemi in (("lh", "L"), ("rh", "R")):
         native, region_verts = _load_visfatlas_label_probabilities(hemi, data_dir)
         region_verts_native.update(region_verts)
-        # Place this hemi's native vector into a bilateral array, resample, take half.
-        bilateral = np.concatenate([
-            native if hemi == "lh" else np.zeros_like(native),
-            native if hemi == "rh" else np.zeros_like(native),
-        ])
-        _, data = numpy_to_surface(
-            bilateral, target_density=target_density, method="linear"
+        hemi_resampled[hemi] = _resample_metric_nearest(
+            native, target_density, wb_hemi
         )
-        hemi_resampled[hemi] = data[side].darrays[0].data
     probs = np.concatenate([hemi_resampled["lh"], hemi_resampled["rh"]]).astype(float)
     return probs, region_verts_native
 

@@ -436,3 +436,24 @@ def test_visfatlas_surface_thresholded_subset_of_labels():
         return_type="thresholded", prob_threshold=0.2)
     # thresholded only ever zeroes vertices -> nonzero set is a subset of labels'
     assert np.all((thr > 0) <= (lab > 0))
+
+
+def test_visfatlas_surface_probabilities_nearest_no_distortion():
+    pytest.importorskip("neuromaps", reason="neuromaps not installed")
+    atlas, _ = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k", return_type="probabilities")
+    nz = atlas[atlas > 0]
+    # nearest resampling preserves the authors' >=0.2 floor exactly (no <0.2 dilution)
+    assert nz.min() >= 0.2 - 1e-6
+    assert nz.max() <= 1.0 + 1e-6
+
+
+def test_visfatlas_surface_thresholded_keeps_all_prob_vertices():
+    pytest.importorskip("neuromaps", reason="neuromaps not installed")
+    probs, _ = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k", return_type="probabilities")
+    thr, _ = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k",
+        return_type="thresholded", prob_threshold=0.2)
+    # every vertex with probability data survives the 0.2 floor (nearest => probs>=0.2)
+    assert np.array_equal(probs > 0, thr > 0)
