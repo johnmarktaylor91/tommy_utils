@@ -394,7 +394,7 @@ def test_visfatlas_volume_default_still_labels():
     assert len(labels) == 33
 
 
-def test_visfatlas_surface_default_is_labels():
+def test_visfatlas_surface_thresholded_default_equals_labels():
     pytest.importorskip("neuromaps", reason="neuromaps not installed")
     atlas_default, labels_default = load_visfatlas_atlas(
         atlas_format="surface", target_density="10k")
