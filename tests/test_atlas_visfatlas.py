@@ -307,3 +307,9 @@ def test_visfatlas_probabilities_nearest_exact_values():
         native_vals.update(np.round(v, 6).tolist())
     surf_vals = set(np.round(nz, 6).tolist())
     assert surf_vals.issubset(native_vals)
+
+
+def test_visfatlas_empty_regions_raises():
+    """An empty regions list is an error (use None for all regions)."""
+    with pytest.raises(ValueError):
+        load_visfatlas_atlas(atlas_format="volume", regions=[])

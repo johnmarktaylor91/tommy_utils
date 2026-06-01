@@ -816,6 +816,11 @@ def load_visfatlas_atlas(
     # Resolve regions: expand category names to members, validate, de-dupe.
     requested = None
     if regions is not None:
+        if len(regions) == 0:
+            raise ValueError(
+                "regions is an empty list (no regions selected); pass None to "
+                "include all regions."
+            )
         table = _visfatlas_region_table(data_dir)
         valid_regions = set(table["region_to_category"])
         categories = table["category_to_regions"]
