@@ -276,3 +276,34 @@ def test_visfatlas_region_table_derives_from_xml():
     assert sorted(c2r["places"]) == ["CoS-places", "TOS-places"]
     assert c2r["motion"] == ["hMT"]
     assert sorted(c2r["retinotopic"]) == ["v1d", "v1v", "v2d", "v2v", "v3d", "v3v"]
+
+
+def test_visfatlas_probabilities_nearest_exact_values():
+    """Nearest resampling must not fabricate intermediate probabilities: every
+    nonzero surface probability equals some native .label value, and none falls
+    below the authors' 0.2 floor."""
+    pytest.importorskip("neuromaps", reason="neuromaps not installed")
+    import glob
+    import os
+    from tommy_utils.fmri.atlas import DATA_DIR
+    atlas, _ = load_visfatlas_atlas(
+        atlas_format="surface", target_density="10k", return_type="probabilities"
+    )
+    nz = atlas[atlas > 1e-9]
+    assert nz.size > 0
+    assert nz.max() <= 1.0 + 1e-6
+    # no erosion below the 0.2 floor
+    assert nz.min() >= 0.2 - 1e-6
+    # every value exists in the native label value set (no interpolation)
+    fs = os.path.join(DATA_DIR, "visfAtlas", "FreeSurfer")
+    native_vals = set()
+    for fn in glob.glob(os.path.join(fs, "MPM_*.label")):
+        arr = np.loadtxt(fn, skiprows=2)
+        if arr.ndim == 1:
+            arr = arr[None, :]
+        v = arr[:, 4].astype(float)
+        if v.size and np.nanmax(v) > 1.0 + 1e-6:
+            continue  # corrupt integer-coded file, skipped by loader
+        native_vals.update(np.round(v, 6).tolist())
+    surf_vals = set(np.round(nz, 6).tolist())
+    assert surf_vals.issubset(native_vals)
