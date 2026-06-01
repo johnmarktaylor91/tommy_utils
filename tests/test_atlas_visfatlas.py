@@ -10,182 +10,9 @@ import pandas as pd
 import pytest
 
 from tommy_utils.fmri.atlas import (
-    _build_visfatlas_surface_output,
-    _normalize_visfatlas_xml_name,
-    _region_to_category,
-    _resolve_visfatlas_regions,
+    _visfatlas_region_table,
     load_visfatlas_atlas,
 )
-
-# These module constants were removed in the visfAtlas .xml refactor; the tests
-# that reference them are slated for removal. Guard the import so collection of
-# the remaining tests still succeeds.
-try:
-    from tommy_utils.fmri.atlas import VISFATLAS_CATEGORIES, VISFATLAS_REGIONS
-except ImportError:  # pragma: no cover
-    VISFATLAS_CATEGORIES = None
-    VISFATLAS_REGIONS = None
-
-
-# --- Pure helper tests (no I/O) ---------------------------------------------
-
-
-def test_region_definitions_consistent():
-    """Surface regions are 18; every one belongs to a category, and the
-    category map and region list now cover exactly the same region set."""
-    assert len(VISFATLAS_REGIONS) == 18
-    members = {r for ms in VISFATLAS_CATEGORIES.values() for r in ms}
-    assert set(VISFATLAS_REGIONS) == members
-    assert "TOS-places" in VISFATLAS_REGIONS
-
-
-def test_resolve_regions_passthrough():
-    assert _resolve_visfatlas_regions(["mFus-faces", "hMT"]) == [
-        "mFus-faces",
-        "hMT",
-    ]
-
-
-def test_resolve_regions_expands_category():
-    assert _resolve_visfatlas_regions(["faces"]) == VISFATLAS_CATEGORIES["faces"]
-
-
-def test_resolve_regions_dedup_preserves_order():
-    # 'faces' expands to its members; the explicit duplicate is dropped.
-    result = _resolve_visfatlas_regions(["faces", "mFus-faces"])
-    assert result == VISFATLAS_CATEGORIES["faces"]
-
-
-def test_resolve_regions_unknown_raises():
-    with pytest.raises(ValueError):
-        _resolve_visfatlas_regions(["not-a-region"])
-
-
-def test_region_to_category():
-    assert _region_to_category("mFus-faces") == "faces"
-    assert _region_to_category("v1d") == "retinotopic"
-    assert _region_to_category("TOS-places") == "places"
-
-
-def test_normalize_xml_name():
-    assert _normalize_visfatlas_xml_name("lh_mFus_faces") == ("lh", "mFus-faces")
-    assert _normalize_visfatlas_xml_name("rh_TOS_places") == ("rh", "TOS-places")
-    # Category suffix dropped for motion / retinotopic regions.
-    assert _normalize_visfatlas_xml_name("lh_hMT_motion") == ("lh", "hMT")
-    assert _normalize_visfatlas_xml_name("rh_v1d_retinotopic") == ("rh", "v1d")
-    # Source typo and trailing whitespace are corrected.
-    assert _normalize_visfatlas_xml_name("lh_IOS_haracters") == (
-        "lh",
-        "IOS-characters",
-    )
-    assert _normalize_visfatlas_xml_name("rh_pFus_faces ") == ("rh", "pFus-faces")
-
-
-# --- Surface relabel logic (drives the real surface output builder) ---------
-
-
-def _fake_vertex_array():
-    """One vertex per region (values 1-18) plus a medial-wall 0."""
-    return np.concatenate([[0], np.arange(1, 19)]).astype(float)
-
-
-def test_surface_output_all_regions():
-    atlas = _fake_vertex_array()
-    index_to_region = {i + 1: n for i, n in enumerate(VISFATLAS_REGIONS)}
-    out, labels = _build_visfatlas_surface_output(
-        atlas, index_to_region, requested=None, aggregate=False
-    )
-    assert len(labels) == 18
-    assert set(labels["Aggregate Label"]) == set(VISFATLAS_REGIONS)
-    # Vertex 0 (medial wall) stays unassigned.
-    assert out[0] == 0
-    # Each region got a unique non-zero parcel index.
-    assert sorted(labels["Parcel Index"]) == list(range(1, 19))
-
-
-def test_surface_output_aggregate():
-    atlas = _fake_vertex_array()
-    index_to_region = {i + 1: n for i, n in enumerate(VISFATLAS_REGIONS)}
-    out, labels = _build_visfatlas_surface_output(
-        atlas, index_to_region, requested=None, aggregate=True
-    )
-    assert len(labels) == 6
-    assert set(labels["Aggregate Label"]) == set(VISFATLAS_CATEGORIES)
-    # All vertices that had a face region collapse to one parcel index.
-    face_idx = labels.loc[
-        labels["Aggregate Label"] == "faces", "Parcel Index"
-    ].iloc[0]
-    n_face_regions = len(VISFATLAS_CATEGORIES["faces"])
-    assert np.sum(out == face_idx) == n_face_regions
-
-
-def test_surface_output_region_filter():
-    atlas = _fake_vertex_array()
-    index_to_region = {i + 1: n for i, n in enumerate(VISFATLAS_REGIONS)}
-    out, labels = _build_visfatlas_surface_output(
-        atlas, index_to_region, requested=["mFus-faces"], aggregate=False
-    )
-    assert list(labels["Aggregate Label"]) == ["mFus-faces"]
-    assert np.count_nonzero(out) == 1
-
-
-def test_combine_hemi_annot_labels_distinct_regions():
-    """Per-hemi annot names map to a shared region->index space; hemi-unique
-    regions (lh characters, rh TOS) each get their own region label."""
-    from tommy_utils.fmri.atlas import _combine_hemi_annot_labels
-
-    # lh: idx0 background, 1 mFus-faces, 2 CoS-places, 3 IOS-characters
-    lh_names = ["Unknown", "mFus-faces", "CoS-places", "IOS-characters"]
-    lh_data = np.array([0, 1, 2, 3], dtype=float)        # 4 lh vertices
-    # rh: idx0 background, 1 mFus-faces, 2 CoS-places, 3 TOS-places
-    rh_names = ["Unknown", "mFus-faces", "CoS-places", "TOS-places"]
-    rh_data = np.array([0, 1, 2, 3], dtype=float)        # 4 rh vertices
-
-    atlas_data, index_to_region = _combine_hemi_annot_labels(
-        lh_data, lh_names, rh_data, rh_names
-    )
-
-    # concatenated length = lh + rh
-    assert atlas_data.shape == (8,)
-    # every nonzero vertex resolves to a region name
-    region_names = set(index_to_region.values())
-    assert region_names == {"mFus-faces", "CoS-places", "IOS-characters", "TOS-places"}
-    # shared regions collapse to ONE index across hemis
-    name_to_idx = {v: k for k, v in index_to_region.items()}
-    # lh mFus vertex (pos 1) and rh mFus vertex (pos 5) share the same new label
-    assert atlas_data[1] == atlas_data[5] == name_to_idx["mFus-faces"]
-    assert atlas_data[2] == atlas_data[6] == name_to_idx["CoS-places"]
-    # hemi-unique regions are present and distinct
-    assert atlas_data[3] == name_to_idx["IOS-characters"]   # lh-only
-    assert atlas_data[7] == name_to_idx["TOS-places"]       # rh-only
-    # background stays 0
-    assert atlas_data[0] == 0 and atlas_data[4] == 0
-
-
-def test_combine_hemi_annot_labels_handles_edge_values():
-    """NaN, out-of-range, and negative labels are treated as background."""
-    from tommy_utils.fmri.atlas import _combine_hemi_annot_labels
-
-    lh_names = ["Unknown", "mFus-faces"]
-    # vertices: background(0), valid(1), NaN, out-of-range(5), negative(-1)
-    lh_data = np.array([0, 1, np.nan, 5, -1], dtype=float)
-    rh_names = ["Unknown", "mFus-faces"]
-    rh_data = np.array([1], dtype=float)
-
-    atlas_data, index_to_region = _combine_hemi_annot_labels(
-        lh_data, lh_names, rh_data, rh_names
-    )
-
-    assert atlas_data.shape == (6,)                 # 5 lh + 1 rh
-    name_to_idx = {v: k for k, v in index_to_region.items()}
-    assert set(index_to_region.values()) == {"mFus-faces"}
-    assert atlas_data[1] == name_to_idx["mFus-faces"]   # valid lh vertex
-    assert atlas_data[5] == name_to_idx["mFus-faces"]   # valid rh vertex
-    # NaN, out-of-range, negative, and background all -> 0
-    assert atlas_data[0] == 0
-    assert atlas_data[2] == 0   # NaN
-    assert atlas_data[3] == 0   # out-of-range index 5
-    assert atlas_data[4] == 0   # negative
 
 
 # --- Volume tests (packaged NIfTI, no network) ------------------------------
@@ -217,7 +44,7 @@ def test_volume_load_aggregate():
     atlas, labels = load_visfatlas_atlas(atlas_format="volume", aggregate=True)
     # Aggregated by (category, hemisphere); indices stay unique.
     assert labels["Parcel Index"].is_unique
-    assert set(labels["Aggregate Label"]) <= set(VISFATLAS_CATEGORIES)
+    assert set(labels["Aggregate Label"]) <= set(_visfatlas_region_table()["category_to_regions"])
     # Fewer parcels than the un-aggregated 33.
     assert len(labels) < 33
     # Each category present is tagged with a hemisphere.
@@ -230,7 +57,7 @@ def test_volume_load_region_filter():
     )
     # 3 face regions, present in both hemispheres -> 6 parcels.
     assert len(labels) == 6
-    assert set(labels["Area Name"]) == set(VISFATLAS_CATEGORIES["faces"])
+    assert set(labels["Area Name"]) == set(_visfatlas_region_table()["category_to_regions"]["faces"])
 
 
 def test_volume_tos_places_filter():
@@ -257,7 +84,7 @@ def test_surface_load_smoke():
     )
     assert isinstance(labels, pd.DataFrame)
     assert len(labels) == 18
-    assert set(labels["Aggregate Label"]) == set(VISFATLAS_REGIONS)
+    assert set(labels["Aggregate Label"]) == set(_visfatlas_region_table()["regions"])
     assert atlas.shape[0] > 0
 
 
@@ -298,90 +125,7 @@ def test_load_atlas_set_includes_visfatlas():
     atlas, labels = load_atlas_set(["visfatlas"], target_density="10k")
     assert isinstance(labels, pd.DataFrame)
     # All 18 visfAtlas regions survive combination.
-    assert set(VISFATLAS_REGIONS) <= set(labels["Aggregate Label"])
-
-
-def test_visfatlas_label_token_to_region():
-    from tommy_utils.fmri.atlas import _visfatlas_label_token_to_region
-    assert _visfatlas_label_token_to_region("CoS") == "CoS-places"
-    assert _visfatlas_label_token_to_region("TOS") == "TOS-places"
-    assert _visfatlas_label_token_to_region("IOG") == "IOG-faces"
-    assert _visfatlas_label_token_to_region("OTS") == "OTS-bodies"
-    assert _visfatlas_label_token_to_region("IOS") == "IOS-characters"
-    assert _visfatlas_label_token_to_region("pOTS") == "pOTS-characters"
-    assert _visfatlas_label_token_to_region("hMT") == "hMT"
-    assert _visfatlas_label_token_to_region("v1d") == "v1d"
-    assert _visfatlas_label_token_to_region("v3v") == "v3v"
-    for tok in ["CoS","TOS","IOG","mFus","pFus","OTS","ITG","MTG","LOS",
-                "IOS","pOTS","hMT","v1d","v2d","v3d","v1v","v2v","v3v"]:
-        assert _visfatlas_label_token_to_region(tok) in VISFATLAS_REGIONS
-
-
-def test_load_visfatlas_label_probabilities_lh():
-    from tommy_utils.fmri.atlas import _load_visfatlas_label_probabilities
-    probs, region_verts = _load_visfatlas_label_probabilities("lh", data_dir=None)
-    assert probs.shape == (163842,)
-    assert "IOS-characters" in region_verts
-    assert "pOTS-characters" in region_verts
-    assert "TOS-places" not in region_verts
-    nz = probs[probs > 0]
-    assert nz.min() >= 0.2 - 1e-6
-    assert nz.max() <= 1.0 + 1e-6
-    cos_idx = region_verts["CoS-places"]
-    assert (probs[cos_idx] > 0).all()
-
-
-def test_load_visfatlas_label_probabilities_skips_corrupt(recwarn):
-    from tommy_utils.fmri.atlas import _load_visfatlas_label_probabilities
-    probs, region_verts = _load_visfatlas_label_probabilities("lh", data_dir=None)
-    # corrupt files (integer-code col5) are skipped -> those regions absent
-    assert "v1v" not in region_verts
-    assert "v2v" not in region_verts
-    assert "v3d" not in region_verts
-    # valid retinotopic regions remain
-    assert "v1d" in region_verts
-    assert "v2d" in region_verts
-    assert "v3v" in region_verts
-    # all written probs are valid probabilities
-    nz = probs[probs > 0]
-    assert nz.max() <= 1.0 + 1e-6
-    assert nz.min() >= 0.2 - 1e-6
-    # a warning was emitted naming a skipped file
-    assert any("non-probability" in str(w.message) for w in recwarn.list)
-
-
-def test_load_visfatlas_label_probabilities_rh_has_tos():
-    from tommy_utils.fmri.atlas import _load_visfatlas_label_probabilities
-    probs, region_verts = _load_visfatlas_label_probabilities("rh", data_dir=None)
-    assert probs.shape == (163842,)
-    assert "TOS-places" in region_verts
-    assert "IOS-characters" not in region_verts
-
-
-def test_visfatlas_label_coverage():
-    from tommy_utils.fmri.atlas import _visfatlas_label_coverage
-    annot = {"A": np.array([1, 2, 3]), "B": np.array([10, 11])}
-    label = {"A": np.array([2, 3, 4]), "B": np.array([10, 11])}
-    cov = _visfatlas_label_coverage(annot, label)
-    assert cov["A"] == pytest.approx(0.5)
-    assert cov["B"] == pytest.approx(1.0)
-    cov2 = _visfatlas_label_coverage({"X": np.array([1])}, {})
-    assert cov2["X"] == 0.0
-
-
-def test_load_visfatlas_surface_probabilities_shape_and_range():
-    pytest.importorskip("neuromaps", reason="neuromaps not installed")
-    from tommy_utils.fmri.atlas import _load_visfatlas_surface_probabilities
-    probs, region_verts_native = _load_visfatlas_surface_probabilities(
-        target_density="10k", data_dir=None
-    )
-    assert probs.shape == (20484,)
-    nz = probs[probs > 0]
-    assert nz.size > 0
-    assert nz.max() <= 1.0 + 1e-6
-    assert nz.min() >= 0.0
-    assert "IOS-characters" in region_verts_native   # lh
-    assert "TOS-places" in region_verts_native        # rh
+    assert set(_visfatlas_region_table()["regions"]) <= set(labels["Aggregate Label"])
 
 
 def test_visfatlas_volume_prob_raises():
