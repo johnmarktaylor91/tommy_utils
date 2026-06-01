@@ -42,40 +42,6 @@ ATLAS_REGIONS = {
 # FreeSurfer surface .annot files and the MNI152 volume (33 parcels = 17 lh + 16 rh).
 # Each hemisphere's region set is read directly from its own source (surface: the
 # per-hemi .annot name table; volume: the bundled FSL .xml).
-VISFATLAS_REGIONS = [
-    "mFus-faces",
-    "pFus-faces",
-    "IOG-faces",
-    "OTS-bodies",
-    "ITG-bodies",
-    "MTG-bodies",
-    "LOS-bodies",
-    "pOTS-characters",
-    "IOS-characters",
-    "CoS-places",
-    "TOS-places",
-    "hMT",
-    "v1d",
-    "v2d",
-    "v3d",
-    "v1v",
-    "v2v",
-    "v3v",
-]
-
-# Mapping from fine-grained visfAtlas regions to functional categories.
-# 'TOS-places' is right-hemisphere-only (present on both the rh surface .annot and
-# the rh MNI152 volume); 'pOTS/IOS-characters' are left-hemisphere-only.
-VISFATLAS_CATEGORIES = {
-    "faces": ["mFus-faces", "pFus-faces", "IOG-faces"],
-    "bodies": ["OTS-bodies", "ITG-bodies", "MTG-bodies", "LOS-bodies"],
-    "characters": ["pOTS-characters", "IOS-characters"],
-    "places": ["CoS-places", "TOS-places"],
-    "motion": ["hMT"],
-    "retinotopic": ["v1d", "v2d", "v3d", "v1v", "v2v", "v3v"],
-}
-
-
 def load_combined_atlas(
     target_density="41k", prob_threshold=0.3, overlap_threshold=0.5
 ):
@@ -983,15 +949,6 @@ def _combine_hemi_annot_labels(lh_data, lh_names, rh_data, rh_names):
     return atlas_data, index_to_region
 
 
-# Token (as used in MPM_<hemi>_<token>.label filenames) -> category suffix.
-_VISFATLAS_TOKEN_CATEGORY = {
-    "mFus": "faces", "pFus": "faces", "IOG": "faces",
-    "OTS": "bodies", "ITG": "bodies", "MTG": "bodies", "LOS": "bodies",
-    "pOTS": "characters", "IOS": "characters",
-    "CoS": "places", "TOS": "places",
-}
-
-
 def _visfatlas_label_token_to_region(token):
     """Map a .label filename token (e.g. 'CoS', 'hMT', 'v1d') to a region name.
 
@@ -1076,6 +1033,60 @@ def _visfatlas_label_coverage(annot_region_verts, label_region_verts):
         union = a | b
         cov[region] = (len(a & b) / len(union)) if union else 0.0
     return cov
+
+
+_VISFATLAS_BARE_CATEGORIES = ("motion", "retinotopic")  # region == bare token
+
+
+def _visfatlas_region_table(data_dir=None):
+    """Derive visfAtlas region/category/token maps from the bundled FSL .xml.
+
+    The volume .xml encodes every region as ``hemi_token_category``. This is the
+    single source of truth for the region set, the region->category map, and the
+    .label-filename token -> region map (the .annot name tables agree). The .xml
+    contains one typo (``lh_IOS_haracters``) which is corrected here.
+
+    Args:
+        data_dir (str, optional): Atlas base dir (default: module DATA_DIR).
+
+    Returns:
+        dict with keys:
+            region_to_category: {region_name: category}
+            category_to_regions: {category: [region_name, ...]} (stable order)
+            token_to_region: {label_token: region_name}
+            regions: [region_name, ...] (unique, first-seen order)
+    """
+    if data_dir is None:
+        data_dir = DATA_DIR
+    xml_fn = os.path.join(
+        data_dir, "visfAtlas", "nifti_volume", "visfAtlas_FSL.xml"
+    )
+    tree = ET.parse(xml_fn)
+
+    region_to_category = {}
+    token_to_region = {}
+    regions = []
+    for label in tree.iter("label"):
+        _hemi, token, category = label.text.strip().split("_")
+        if category == "haracters":          # source typo
+            category = "characters"
+        region = token if category in _VISFATLAS_BARE_CATEGORIES \
+            else f"{token}-{category}"
+        token_to_region[token] = region
+        if region not in region_to_category:
+            region_to_category[region] = category
+            regions.append(region)
+
+    category_to_regions = {}
+    for region in regions:
+        category_to_regions.setdefault(region_to_category[region], []).append(region)
+
+    return {
+        "region_to_category": region_to_category,
+        "category_to_regions": category_to_regions,
+        "token_to_region": token_to_region,
+        "regions": regions,
+    }
 
 
 def _resample_metric_nearest(native_data, target_density, wb_hemi):

@@ -10,14 +10,21 @@ import pandas as pd
 import pytest
 
 from tommy_utils.fmri.atlas import (
-    VISFATLAS_CATEGORIES,
-    VISFATLAS_REGIONS,
     _build_visfatlas_surface_output,
     _normalize_visfatlas_xml_name,
     _region_to_category,
     _resolve_visfatlas_regions,
     load_visfatlas_atlas,
 )
+
+# These module constants were removed in the visfAtlas .xml refactor; the tests
+# that reference them are slated for removal. Guard the import so collection of
+# the remaining tests still succeeds.
+try:
+    from tommy_utils.fmri.atlas import VISFATLAS_CATEGORIES, VISFATLAS_REGIONS
+except ImportError:  # pragma: no cover
+    VISFATLAS_CATEGORIES = None
+    VISFATLAS_REGIONS = None
 
 
 # --- Pure helper tests (no I/O) ---------------------------------------------
@@ -500,3 +507,28 @@ def test_REGRESSION_volume_golden():
     assert len(tos) == 1 and tos["Hemisphere"].iloc[0] == "rh"
     for char in ["pOTS-characters", "IOS-characters"]:
         assert list(labels[labels["Area Name"] == char]["Hemisphere"]) == ["lh"]
+
+
+def test_visfatlas_region_table_derives_from_xml():
+    from tommy_utils.fmri.atlas import _visfatlas_region_table
+    t = _visfatlas_region_table()
+    r2c = t["region_to_category"]
+    c2r = t["category_to_regions"]
+    t2r = t["token_to_region"]
+    assert len(t["regions"]) == 18
+    assert set(t["regions"]) == set(r2c)
+    assert r2c["mFus-faces"] == "faces"
+    assert r2c["OTS-bodies"] == "bodies"
+    assert r2c["hMT"] == "motion"
+    assert r2c["v1d"] == "retinotopic"
+    assert r2c["TOS-places"] == "places"
+    assert "IOS-characters" in r2c
+    assert r2c["IOS-characters"] == "characters"
+    assert t2r["mFus"] == "mFus-faces"
+    assert t2r["hMT"] == "hMT"
+    assert t2r["v3v"] == "v3v"
+    assert t2r["IOS"] == "IOS-characters"
+    assert sorted(c2r["faces"]) == ["IOG-faces", "mFus-faces", "pFus-faces"]
+    assert sorted(c2r["places"]) == ["CoS-places", "TOS-places"]
+    assert c2r["motion"] == ["hMT"]
+    assert sorted(c2r["retinotopic"]) == ["v1d", "v1v", "v2d", "v2v", "v3d", "v3v"]
