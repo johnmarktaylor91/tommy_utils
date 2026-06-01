@@ -1291,82 +1291,45 @@ def _build_visfatlas_surface_output(
     return new_atlas, pd.DataFrame(new_labels)
 
 
-def _normalize_visfatlas_xml_name(raw):
-    """Normalize an FSL .xml label into (hemisphere, canonical region name).
-
-    The .xml uses hemisphere-prefixed, underscore-formatted names with a
-    trailing category suffix on some regions and a typo on one
-    ('lh_IOS_haracters'). This maps them onto the canonical surface-style
-    names (e.g. 'mFus-faces', 'hMT', 'v1d').
-
-    Args:
-        raw (str): Raw label text from the .xml (e.g. 'lh_mFus_faces').
-
-    Returns:
-        tuple: (hemisphere, region) where hemisphere is 'lh' or 'rh'.
-    """
-    raw = raw.strip()
-    hemi, _, rest = raw.partition("_")  # 'lh' / 'rh', remainder
-    parts = rest.split("_")
-    region_token = parts[0]
-    category_token = parts[1] if len(parts) > 1 else ""
-
-    # Fix the known typo in the source .xml.
-    if category_token == "haracters":
-        category_token = "characters"
-
-    # hMT and retinotopic regions carry a category suffix the surface names
-    # drop; the bare token (hMT, v1d, ...) is the canonical name.
-    if category_token in ("motion", "retinotopic"):
-        region = region_token
-    else:
-        region = f"{region_token}-{category_token}"
-
-    return hemi, region
-
-
 def _load_visfatlas_volume(nifti_fn, data_dir, requested, aggregate):
     """Load visfAtlas volume data from the MNI152 NIfTI file.
 
-    Region/hemisphere assignments are read from the bundled FSL .xml rather
-    than assumed positionally, because the volume is not a symmetric 17+17
-    split (the right hemisphere lacks the character regions and adds the
-    volume-only TOS-places).
+    Region/hemisphere assignments come from the bundled FSL .xml (voxel value =
+    xml index + 1). The volume is asymmetric (rh lacks characters, adds
+    volume-only TOS-places), so labels carry a 'Hemisphere' column.
     """
     vol_dir = os.path.join(data_dir, "visfAtlas", "nifti_volume")
     atlas = nib.load(os.path.join(vol_dir, "visfAtlas_MNI152_volume.nii.gz"))
-
     if nifti_fn is not None:
         atlas = resample_to_img(atlas, nifti_fn, interpolation="nearest")
-
     data = atlas.get_fdata()
 
-    # FSL maxprob convention: .xml index i -> voxel value i + 1.
+    table = _visfatlas_region_table(data_dir)
+    bare = _VISFATLAS_BARE_CATEGORIES
+
     tree = ET.parse(os.path.join(vol_dir, "visfAtlas_FSL.xml"))
     voxel_to_region = {}
     voxel_to_hemi = {}
     for label in tree.iter("label"):
         idx = int(label.attrib["index"])
-        hemi, region = _normalize_visfatlas_xml_name(label.text)
+        hemi, token, category = label.text.strip().split("_")
+        if category == "haracters":
+            category = "characters"
+        region = token if category in bare else f"{token}-{category}"
         voxel_to_region[idx + 1] = region
         voxel_to_hemi[idx + 1] = hemi
 
     new_data = np.zeros_like(data)
     new_labels = []
     next_label = 1
-    # Key: (agg_label, hemisphere) -> parcel index, so lh/rh stay distinct.
     key_to_index = {}
-
     for voxel_val in sorted(voxel_to_region):
         region = voxel_to_region[voxel_val]
         hemi = voxel_to_hemi[voxel_val]
-
         if requested is not None and region not in requested:
             continue
-
-        agg_label = _region_to_category(region) if aggregate else region
+        agg_label = table["region_to_category"][region] if aggregate else region
         key = (agg_label, hemi)
-
         if key in key_to_index:
             parcel_index = key_to_index[key]
             existing = next(
@@ -1379,15 +1342,12 @@ def _load_visfatlas_volume(nifti_fn, data_dir, requested, aggregate):
             parcel_index = next_label
             next_label += 1
             key_to_index[key] = parcel_index
-            new_labels.append(
-                {
-                    "Parcel Index": parcel_index,
-                    "Aggregate Label": agg_label,
-                    "Area Name": region,
-                    "Hemisphere": hemi,
-                }
-            )
-
+            new_labels.append({
+                "Parcel Index": parcel_index,
+                "Aggregate Label": agg_label,
+                "Area Name": region,
+                "Hemisphere": hemi,
+            })
         new_data[data == voxel_val] = parcel_index
 
     atlas = nib.Nifti1Image(new_data, atlas.affine, atlas.header)
