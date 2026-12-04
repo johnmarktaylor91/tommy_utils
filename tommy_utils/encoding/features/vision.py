@@ -35,13 +35,15 @@ def load_torchvision_model(model_name):
     return getattr(torchvision.models, model_name)(pretrained=True)
 
 
-def get_layer_tensors(model_output, flatten=True):
+def get_layer_tensors(model_output, model_layers, flatten=True):
     """Extract layer activations from torchlens output.
 
     Parameters
     ----------
-    model_output : torchlens.ModelHistory
-        Output from torchlens.log_forward_pass
+    model_output : torchlens.Trace
+        Output from torchlens.trace
+    model_layers : list of str
+        Layers to read, in the order they should be returned
     flatten : bool
         Whether to flatten spatial dimensions
 
@@ -51,10 +53,20 @@ def get_layer_tensors(model_output, flatten=True):
         Extracted layer activations
     """
     layer_tensors = []
-    for layer in model_output.layers_with_saved_activations:
-        arr = model_output[layer].tensor_contents.detach().cpu()
+    for layer in model_layers:
+        arr = model_output[layer].out.detach().cpu()
         layer_tensors.append(torch.flatten(arr, 1, -1) if flatten else arr)
     return layer_tensors
+
+
+def _trace_layers(model, inputs, model_layers):
+    """Run torchlens.trace, saving the requested layers.
+
+    A pass-qualified module address such as 'layer1.2.relu:3' is saved by its
+    module address; the requested pass is then read from the trace.
+    """
+    save = list(dict.fromkeys(layer.split(":")[0] for layer in model_layers))
+    return tl.trace(model, inputs, save=save)
 
 
 def _get_standard_transform():
@@ -73,8 +85,8 @@ def _get_standard_transform():
 def _extract_layer_features(model, batch, model_layers, transform, device):
     """Extract multi-layer activations using torchlens (works with any PyTorch model)."""
     batch = torch.stack([transform(x) for x in batch]).to(device)
-    model_output = tl.log_forward_pass(model, batch, layers_to_save=model_layers)
-    return get_layer_tensors(model_output)
+    model_output = _trace_layers(model, batch, model_layers)
+    return get_layer_tensors(model_output, model_layers)
 
 
 def _get_x3d_transform(num_frames, side_size, crop_size):
@@ -387,14 +399,12 @@ def extract_video_features(
 
         # Extract features from all layers
         with torch.no_grad():
-            model_output = tl.log_forward_pass(
-                model, inputs, layers_to_save=model_layers
-            )
+            model_output = _trace_layers(model, inputs, model_layers)
 
         # Process each layer's activations
-        for layer_idx, layer in enumerate(model_output.layers_with_saved_activations):
+        for layer_idx, layer in enumerate(model_layers):
             # Get raw tensor: [B, C, T, H, W]
-            arr = model_output[layer].tensor_contents.detach()
+            arr = model_output[layer].out.detach()
 
             # Apply temporal reduction
             reduced = _reduce_temporal_features(arr, reduction=temporal_reduction)
